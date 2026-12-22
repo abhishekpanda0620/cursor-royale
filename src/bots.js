@@ -5,6 +5,8 @@ import {
   CONFIG, clamp, closeButton, contains, flashingSection, isTrapped, pageRects, random,
 } from './rules.js';
 
+export const BOT_NAMES = ['Clickbert', 'Tabitha', 'Lagatha', 'Cookie', 'Captcha', 'Dot Matrix', 'Buffering', 'Alt Delete'];
+
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function createBots(ids, seed) {
@@ -43,6 +45,7 @@ function remember(bots, state) {
   bots.history.push({
     time: state.time,
     removed: state.removed,
+    order: state.order,
     pickups: state.pickups.slice(),
     popups: state.popups.map((w) => ({ ...w })),
     players: state.players
@@ -104,7 +107,17 @@ function think(bots, brain, state, me) {
     if (view) click = decide(bots, brain, state, me, view);
   }
   if (click) brain.clickAt = now + CONFIG.bot.clickGapMs;
-  return { x: brain.goal.x, y: brain.goal.y, click };
+  return { ...stride(state, me, brain.goal), click };
+}
+
+/** A mouse position close enough ahead that the arrow moves at the bots' own pace. */
+function stride(state, me, goal) {
+  const speed = CONFIG.maxSpeed * CONFIG.bot.speed;
+  // In low gravity an arrow's speed grows with its distance from the mouse.
+  const reach = state.twist === 'gravity' ? speed / CONFIG.gravity.pull : (speed * CONFIG.stepMs) / 1000;
+  const d = dist(me, goal);
+  if (d <= reach) return { x: goal.x, y: goal.y };
+  return { x: me.x + ((goal.x - me.x) / d) * reach, y: me.y + ((goal.y - me.y) / d) * reach };
 }
 
 /** Sets brain.goal and returns a click position or null. */
@@ -118,7 +131,7 @@ function decide(bots, brain, state, me, view) {
   const rivals = view.players.filter((p) => p.id !== me.id);
 
   const inDanger = !safe.some((r) => contains(r, me.x, me.y));
-  const overhead = view.popups.find((w) => !w.landed && contains(w, me.x, me.y) && sees(bots, brain, w));
+  const overhead = view.popups.find((w) => !w.landed && w.owner !== me.id && contains(w, me.x, me.y) && sees(bots, brain, w));
   const prize = view.popups
     .filter((w) => w.landed && dist(closeButton(w), me) < closeRange)
     .filter((w) => rivals.some((p) => w.trapped.includes(p.id) && contains(w, p.x, p.y)))
@@ -137,6 +150,10 @@ function decide(bots, brain, state, me, view) {
   const armed = brain.armedAt !== null && now - brain.armedAt >= reactionMs[0];
   if (!armed || prize) return null;
   if (me.weapon === 'popup') return aimPopup(bots, me, rivals);
+  if (me.weapon === 'spinner') {
+    const close = rivals.some((p) => dist(p, me) <= CONFIG.spinner.range * 0.5);
+    return close ? { x: me.x, y: me.y } : null;
+  }
   return aimScrollbar(brain, me, view, rivals, now);
 }
 
@@ -161,13 +178,13 @@ function wayOut(w, me, safe) {
 function roam(bots, brain, me, view, rivals, safe, go) {
   const near = (list) => list.slice().sort((a, b) => dist(a, me) - dist(b, me))[0];
   if (!me.weapon) {
-    const pickup = near(view.pickups.filter((k) => safe.some((r) => contains(r, k.x, k.y))));
+    const pickup = near(view.pickups.filter((k) => !(k.type === 'blocker' && me.shield) && safe.some((r) => contains(r, k.x, k.y))));
     if (pickup) {
       brain.goal = { x: pickup.x, y: pickup.y };
       return;
     }
   }
-  const target = me.weapon === 'popup' ? near(rivals) : null;
+  const target = me.weapon === 'popup' || me.weapon === 'spinner' ? near(rivals) : null;
   if (target && dist(target, me) > CONFIG.popup.range * 0.8) {
     go(target);
     return;
@@ -181,22 +198,12 @@ function roam(bots, brain, me, view, rivals, safe, go) {
 }
 
 function aimPopup(bots, me, rivals) {
-  const { w, h, range } = CONFIG.popup;
+  const { range } = CONFIG.popup;
   const target = rivals
     .filter((p) => !p.trapped && dist(p, me) <= range)
     .sort((a, b) => dist(a, me) - dist(b, me))[0];
   if (!target) return null;
-  const at = wobble(bots, target, CONFIG.bot.aimError);
-  // Slide the window off this bot's own arrow.
-  const dx = at.x - me.x;
-  const dy = at.y - me.y;
-  const clearX = w / 2 + 15;
-  const clearY = h / 2 + 15;
-  if (Math.abs(dx) < clearX && Math.abs(dy) < clearY) {
-    if (Math.abs(dy) / clearY > Math.abs(dx) / clearX) at.y = me.y + (dy < 0 ? -clearY : clearY);
-    else at.x = me.x + (dx < 0 ? -clearX : clearX);
-  }
-  return at;
+  return wobble(bots, target, CONFIG.bot.aimError);
 }
 
 function aimScrollbar(brain, me, view, rivals, now) {

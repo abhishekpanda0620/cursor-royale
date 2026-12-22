@@ -21,7 +21,7 @@ export const CONFIG = {
   barShrinkMs: 20000,
 
   firstPickupMs: 1000,
-  pickupIntervalMs: 6000,
+  pickupIntervalMs: 5000,
   maxPickups: 6,
   pickupRadius: 32,
   pickupMargin: 30, // keep pickups this far inside a section
@@ -38,20 +38,44 @@ export const CONFIG = {
     closeReach: 60, // how near the X the arrow must be
   },
   scrollbar: { push: 150, pushMs: 400, startMs: 15000, stopMs: 120000 },
+  spinner: { range: 300, slow: 0.4, slowMs: 3000 }, // slow is a share of normal speed
+  extraMix: { popup: 0.62, blocker: 0.13, spinner: 0.13 }, // the rest are scrollbars
+
+  closeCall: {
+    windowMs: 200, // out from under an outline this shortly before it lands
+    sectionMs: 400, // off a section this shortly before it goes
+    boost: 1.35,
+    boostMs: 1500,
+  },
+  ghost: { radius: 90, nudge: 140 }, // px, and px per second a pickup is pushed
+
+  // One of these per website, see SITES. A game without a twist has none of them.
+  syrup: {
+    slow: 0.5,
+    puddles: [
+      { x: 330, y: 660, r: 130 }, { x: 860, y: 290, r: 105 },
+      { x: 1350, y: 520, r: 135 }, { x: 760, y: 900, r: 90 },
+    ],
+  },
+  sofas: { w: 250, h: 100, lanes: [{ y: 240, speed: 260 }, { y: 640, speed: -260 }] },
+  gravity: { pull: 6, driftMs: 250 }, // how hard arrows home in, how slowly they turn
+  cat: { startMs: 6000, everyMs: 5000, warnMs: 900, radius: 115, stopMs: 120000 },
+  news: { everyMs: 15000, count: 3 },
 
   bot: {
+    speed: 0.75, // share of maxSpeed that bots use
     reactionMs: [250, 500], // how old the picture is that a bot acts on
-    thinkMs: [100, 300], // time between decisions
-    aimError: 120, // px, furthest a pop-up lands from where the bot meant
-    closeAimError: 34, // px, the same for clicking an X
-    clickGapMs: 250,
-    dodgeChance: 0.7, // chance of noticing an outline overhead
-    closeRange: 450, // how far a bot will run for an occupied window
+    thinkMs: [120, 340], // time between decisions
+    aimError: 125, // px, furthest a pop-up lands from where the bot meant
+    closeAimError: 36, // px, the same for clicking an X
+    clickGapMs: 500,
+    dodgeChance: 0.25, // chance of noticing an outline overhead
+    closeRange: 320, // how far a bot will run for an occupied window
     scrollbarHoldMs: 9000, // then use it even without a sure hit
     edgeGap: 45, // px bots like to keep from the edge of safe ground
   },
 
-  match: { fillTo: 6, maxName: 16 }, // bots fill empty places up to fillTo
+  match: { fillTo: 6, maxName: 16, rounds: 5 }, // bots fill empty places up to fillTo
 
   net: { // online rooms, used by server.js
     maxPlayers: 8,
@@ -75,8 +99,19 @@ export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export const contains = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 const project = (r, x, y) => ({ x: clamp(x, r.x, r.x + r.w), y: clamp(y, r.y, r.y + r.h) });
 
-export function createGame(seed, playerIds) {
+/**
+ * twist is the id of a website's special rule. extras adds the ad blocker and
+ * the loading spinner to the weapons that appear.
+ */
+export function createGame(seed, playerIds, { twist = null, extras = false } = {}) {
   const state = {
+    twist,
+    extras,
+    order: [...CONFIG.removalOrder], // ghosts can change it by voting
+    votes: {}, // ghost id -> section
+    settled: null, // the removal whose vote has been counted
+    paw: null, // where the cat is about to swat: { x, y, ms }
+    pawTimer: 0,
     rng: seed >>> 0,
     time: 0,
     removed: 0, // how many entries of CONFIG.removalOrder are gone
@@ -99,7 +134,14 @@ export function createGame(seed, playerIds) {
       x: w / 2 + Math.cos(angle) * w * 0.3,
       y: h / 2 + Math.sin(angle) * h * 0.3,
       alive: true,
-      weapon: null, // 'popup', 'scrollbar' or null
+      weapon: null, // 'popup', 'scrollbar', 'spinner' or null
+      shield: false, // has an ad blocker
+      slowMs: 0,
+      boostMs: 0,
+      vx: 0, // px per second, only used in low gravity
+      vy: 0,
+      doomedAt: null, // when they last stood on a section that was about to go
+      ghost: false, // out, but still flying about
       push: 0, // px of scroll still to come, negative is up
       pushing: false, // moved by a scroll in the latest step
       pushedBy: null,
@@ -111,11 +153,15 @@ export function createGame(seed, playerIds) {
   return state;
 }
 
+/** Sections in the order they go. */
+export const orderOf = (state) => state.order ?? CONFIG.removalOrder;
+
 /** The parts of the page that still exist, as { id, x, y, w, h }. */
 export function pageRects(state) {
-  const { sections, removalOrder, searchBar, barShrinkStartMs, barShrinkMs } = CONFIG;
-  if (state.removed < removalOrder.length) {
-    return removalOrder.slice(state.removed).map((id) => ({ id, ...sections[id] }));
+  const { sections, searchBar, barShrinkStartMs, barShrinkMs } = CONFIG;
+  const order = orderOf(state);
+  if (state.removed < order.length) {
+    return order.slice(state.removed).map((id) => ({ id, ...sections[id] }));
   }
   const left = 1 - clamp((state.time - barShrinkStartMs) / barShrinkMs, 0, 1);
   if (left === 0) return [];
@@ -125,7 +171,7 @@ export function pageRects(state) {
 
 /** The section about to be removed, during its warning, or null. */
 export function flashingSection(state) {
-  const id = CONFIG.removalOrder[state.removed];
+  const id = orderOf(state)[state.removed];
   const left = (state.removed + 1) * CONFIG.removalIntervalMs - state.time;
   return id && left <= CONFIG.flashMs ? id : null;
 }
@@ -134,15 +180,122 @@ export function isOnPage(state, x, y) {
   return pageRects(state).some((r) => contains(r, x, y));
 }
 
+// ------------------------------------------------------------------ voting
+
+export function touch(a, b) {
+  const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return (x === 0 && y > 0) || (y === 0 && x > 0);
+}
+
+/** Whether every one of these sections can be reached from the first. */
+function inOnePiece(ids) {
+  const reached = [ids[0]];
+  for (const a of reached) {
+    for (const b of ids) {
+      if (!reached.includes(b) && touch(CONFIG.sections[a], CONFIG.sections[b])) reached.push(b);
+    }
+  }
+  return reached.length === ids.length;
+}
+
+/** Sections that may go next. Never the header, and never one that splits the page. */
+function removable(rest) {
+  return rest.filter((id) => id !== 'header' && inOnePiece(rest.filter((x) => x !== id)));
+}
+
+/** What ghosts can vote for right now. */
+export function voteChoices(state) {
+  return flashingSection(state) ? [] : removable(orderOf(state).slice(state.removed));
+}
+
+/** The order with id moved up to be next, and the rest kept free of splits. */
+export function reorder(order, removed, id) {
+  const next = [...order.slice(0, removed), id];
+  let rest = order.slice(removed).filter((x) => x !== id);
+  while (rest.length) {
+    const pick = removable(rest)[0] ?? rest[0];
+    next.push(pick);
+    rest = rest.filter((x) => x !== pick);
+  }
+  return next;
+}
+
+/** Counts the votes at the moment the warning starts, so the warning is always right. */
+function countVotes(state) {
+  if (state.settled === state.removed) return;
+  const planned = state.order[state.removed];
+  const left = (state.removed + 1) * CONFIG.removalIntervalMs - state.time;
+  if (!planned || left > CONFIG.flashMs) return;
+  state.settled = state.removed;
+  const votes = tally(state);
+  state.votes = {};
+  if (!Object.keys(votes).length) return;
+  const most = Math.max(...Object.values(votes));
+  const section = state.order.find((id) => votes[id] === most); // a tie goes to the earliest
+  state.order = reorder(state.order, state.removed, section);
+  state.events.push({ type: 'voted', section });
+}
+
+function tally(state) {
+  const count = {};
+  for (const id of Object.values(state.votes)) count[id] = (count[id] ?? 0) + 1;
+  return count;
+}
+
+// ---------------------------------------------------------------- movement
+
+/** Where the shop's sofas are. They depend only on the time, so every screen agrees. */
+export function sofas(time) {
+  const { w, h, lanes } = CONFIG.sofas;
+  const loop = CONFIG.world.w + w;
+  return lanes.map(({ y, speed }) => {
+    const gone = ((Math.abs(speed) * time) / 1000) % loop;
+    return { x: speed > 0 ? gone - w : CONFIG.world.w - gone, y, w, h, speed };
+  });
+}
+
+/** Share of the normal top speed this player has where they stand. */
+function pace(state, p) {
+  let k = 1;
+  if (p.slowMs > 0) k *= CONFIG.spinner.slow;
+  if (p.boostMs > 0) k *= CONFIG.closeCall.boost;
+  const sticky = state.twist === 'syrup'
+    && CONFIG.syrup.puddles.some((c) => Math.hypot(c.x - p.x, c.y - p.y) <= c.r);
+  return sticky ? k * CONFIG.syrup.slow : k;
+}
+
+/** Low gravity: the mouse pulls on the arrow, which takes a while to turn. */
+function drift(p, dx, dy, top, dtMs) {
+  const { pull, driftMs } = CONFIG.gravity;
+  const dist = Math.hypot(dx, dy);
+  const k = dist ? Math.min(top, dist * pull) / dist : 0;
+  const turn = 1 - Math.exp(-dtMs / driftMs);
+  p.vx += (dx * k - p.vx) * turn;
+  p.vy += (dy * k - p.vy) * turn;
+  return { x: p.x + (p.vx * dtMs) / 1000, y: p.y + (p.vy * dtMs) / 1000 };
+}
+
 function walk(state, p, input, dtMs) {
   const ok = Number.isFinite(input?.x) && Number.isFinite(input?.y);
   const dx = ok ? input.x - p.x : 0;
   const dy = ok ? input.y - p.y : 0;
-  const reach = (CONFIG.maxSpeed * dtMs) / 1000;
+  const top = CONFIG.maxSpeed * pace(state, p);
+  let reach = (top * dtMs) / 1000;
   const dist = Math.hypot(dx, dy);
   const k = dist > reach ? reach / dist : 1;
-  const goal = k === 1 && ok ? { x: input.x, y: input.y } : { x: p.x + dx * k, y: p.y + dy * k };
+  let goal = k === 1 && ok ? { x: input.x, y: input.y } : { x: p.x + dx * k, y: p.y + dy * k };
+  if (state.twist === 'gravity') {
+    goal = drift(p, dx, dy, top, dtMs);
+    reach = Math.max(reach, Math.hypot(goal.x - p.x, goal.y - p.y));
+  } else if (state.twist === 'sofas') {
+    const under = sofas(state.time).find((r) => contains(r, p.x, p.y));
+    const carry = under ? (under.speed * dtMs) / 1000 : 0;
+    goal = { x: goal.x + carry, y: goal.y };
+    reach += Math.abs(carry);
+  }
 
+  const was = { x: p.x, y: p.y };
   const rects = pageRects(state);
   if (rects.some((r) => contains(r, goal.x, goal.y))) {
     Object.assign(p, goal);
@@ -159,18 +312,66 @@ function walk(state, p, input, dtMs) {
     if (travel <= reach + 1e-9 && (!best || miss < best.miss)) best = { ...spot, miss };
   }
   if (best) Object.assign(p, { x: best.x, y: best.y });
+  // An edge stops a drifting arrow in the direction it blocks.
+  if (p.x !== goal.x) p.vx = ((p.x - was.x) * 1000) / dtMs;
+  if (p.y !== goal.y) p.vy = ((p.y - was.y) * 1000) / dtMs;
+}
+
+/** Players who are out fly anywhere, push pickups about and vote. */
+function haunt(state, p, input, dtMs) {
+  p.ghost = Number.isFinite(input?.x) && Number.isFinite(input?.y);
+  if (!p.ghost) return;
+  const reach = (CONFIG.maxSpeed * dtMs) / 1000;
+  const dist = Math.hypot(input.x - p.x, input.y - p.y);
+  const k = dist > reach ? reach / dist : 1;
+  p.x = clamp(p.x + (input.x - p.x) * k, 0, CONFIG.world.w);
+  p.y = clamp(p.y + (input.y - p.y) * k, 0, CONFIG.world.h);
+  for (const item of state.pickups) {
+    const gap = Math.hypot(item.x - p.x, item.y - p.y);
+    if (gap > CONFIG.ghost.radius) continue;
+    const push = (CONFIG.ghost.nudge * dtMs) / 1000;
+    const x = item.x + (gap ? (item.x - p.x) / gap : 1) * push;
+    const y = item.y + (gap ? (item.y - p.y) / gap : 0) * push;
+    if (isOnPage(state, x, y)) Object.assign(item, { x, y });
+  }
+  const at = input.click;
+  if (!at) return;
+  const pick = voteChoices(state).find((id) => contains(CONFIG.sections[id], at.x, at.y));
+  if (pick) state.votes[p.id] = pick;
+}
+
+// ----------------------------------------------------------------- dangers
+
+function closeCall(state, p, how) {
+  p.boostMs = CONFIG.closeCall.boostMs;
+  state.events.push({ type: 'closeCall', id: p.id, how, x: p.x, y: p.y });
+}
+
+/** Remembers who stands on a section that is about to go. */
+function noteDoomed(state) {
+  const id = flashingSection(state);
+  if (!id) return;
+  const safe = id === 'header' ? [CONFIG.searchBar] : pageRects(state).filter((r) => r.id !== id);
+  for (const p of state.players) {
+    if (p.alive && !safe.some((r) => contains(r, p.x, p.y))) p.doomedAt = state.time;
+  }
 }
 
 function removeSections(state) {
-  const { removalOrder, removalIntervalMs, sections } = CONFIG;
+  const { removalIntervalMs, sections } = CONFIG;
   while (
-    state.removed < removalOrder.length &&
+    state.removed < state.order.length &&
     state.time >= (state.removed + 1) * removalIntervalMs
   ) {
-    const id = removalOrder[state.removed++];
+    const id = state.order[state.removed++];
     state.events.push({ type: 'remove', section: id, ...sections[id] });
     for (const p of state.players) {
-      if (p.alive && !isOnPage(state, p.x, p.y)) eliminate(state, p, 'removed');
+      if (!p.alive) continue;
+      if (!isOnPage(state, p.x, p.y)) eliminate(state, p, 'removed');
+      else if (p.doomedAt !== null && state.time - p.doomedAt <= CONFIG.closeCall.sectionMs) {
+        closeCall(state, p, 'section');
+      }
+      p.doomedAt = null;
     }
   }
 }
@@ -182,6 +383,47 @@ function scroll(p, dtMs) {
   const dy = clamp(p.push, -most, most);
   p.y += dy;
   p.push -= dy;
+}
+
+/** The cat picks a spot near someone, shows its paw there, then shoves whoever is under it. */
+function updateCat(state, dtMs) {
+  const { startMs, stopMs, everyMs, warnMs, radius } = CONFIG.cat;
+  if (state.paw) {
+    state.paw.ms -= dtMs;
+    if (state.paw.ms > 0) return;
+    const { x, y } = state.paw;
+    const hit = state.players.filter((p) => p.alive && Math.hypot(p.x - x, p.y - y) <= radius);
+    for (const p of hit) {
+      p.push += (p.y < y ? -1 : 1) * CONFIG.scrollbar.push;
+      p.pushedBy = 'cat';
+    }
+    state.events.push({ type: 'swat', x, y, ids: hit.map((p) => p.id) });
+    state.paw = null;
+    state.pawTimer = everyMs;
+    return;
+  }
+  if (state.time < startMs || state.time >= stopMs) return;
+  state.pawTimer -= dtMs;
+  if (state.pawTimer > 0) return;
+  const alive = state.players.filter((p) => p.alive);
+  if (!alive.length) return;
+  const near = alive[Math.floor(random(state) * alive.length)];
+  state.paw = {
+    x: clamp(near.x + (random(state) - 0.5) * 160, 0, CONFIG.world.w),
+    y: clamp(near.y + (random(state) - 0.5) * 160, 0, CONFIG.world.h),
+    ms: warnMs,
+  };
+}
+
+function useSpinner(state, p) {
+  const { range, slowMs } = CONFIG.spinner;
+  const hit = state.players.filter(
+    (v) => v !== p && v.alive && Math.hypot(v.x - p.x, v.y - p.y) <= range,
+  );
+  if (!hit.length) return; // nobody near: keep it
+  p.weapon = null;
+  for (const v of hit) v.slowMs = slowMs;
+  state.events.push({ type: 'slow', id: p.id, ids: hit.map((v) => v.id), x: p.x, y: p.y });
 }
 
 function useScrollbar(state, p, at) {
@@ -203,7 +445,8 @@ function dropScrollbars(state) {
 function checkFooting(state) {
   for (const p of state.players) {
     if (!p.alive || isOnPage(state, p.x, p.y)) continue;
-    if (p.pushing) eliminate(state, p, 'pushed', p.pushedBy);
+    if (p.pushing && p.pushedBy === 'cat') eliminate(state, p, 'swatted');
+    else if (p.pushing) eliminate(state, p, 'pushed', p.pushedBy);
     else eliminate(state, p, 'removed');
   }
 }
@@ -245,6 +488,7 @@ function placePopup(state, p, at) {
     landed: false,
     ms: outlineMs,
     trapped: [],
+    near: {}, // who was under the outline, and when last
   });
 }
 
@@ -278,18 +522,34 @@ function handleClick(state, p, at) {
   } else if (p.weapon === 'scrollbar') {
     p.weapon = null;
     useScrollbar(state, p, at);
+  } else if (p.weapon === 'spinner') {
+    useSpinner(state, p);
   }
 }
 
 function updatePopups(state, dtMs) {
   for (const w of state.popups) {
     w.ms -= dtMs;
-    if (w.landed || w.ms > 0) continue;
+    if (w.landed) continue;
+    const rivals = state.players.filter((p) => p.alive && p.id !== w.owner);
+    const under = rivals.filter((p) => contains(w, p.x, p.y));
+    if (w.ms > 0) {
+      w.near ??= {};
+      for (const p of under) w.near[p.id] = state.time;
+      continue;
+    }
     w.landed = true;
     w.ms = CONFIG.popup.landedMs;
-    w.trapped = state.players
-      .filter((p) => p.alive && contains(w, p.x, p.y))
-      .map((p) => p.id);
+    w.trapped = under.filter((p) => !p.shield).map((p) => p.id);
+    for (const p of under) {
+      if (!p.shield) continue;
+      p.shield = false;
+      state.events.push({ type: 'block', id: p.id, x: p.x, y: p.y });
+    }
+    for (const p of rivals) {
+      const last = w.near?.[p.id] ?? -Infinity;
+      if (!under.includes(p) && state.time - last <= CONFIG.closeCall.windowMs) closeCall(state, p, 'window');
+    }
     state.events.push({ type: 'land', trapped: w.trapped, x: w.x, y: w.y, w: w.w, h: w.h });
   }
   state.popups = state.popups.filter((w) => w.ms > 0);
@@ -308,18 +568,47 @@ function randomSpot(state) {
   };
 }
 
+function newPickup(state) {
+  const { startMs, stopMs } = CONFIG.scrollbar;
+  const roll = random(state);
+  let type = 'scrollbar';
+  if (state.extras) {
+    let upTo = 0;
+    for (const [name, share] of Object.entries(CONFIG.extraMix)) {
+      upTo += share;
+      if (roll < upTo) {
+        type = name;
+        break;
+      }
+    }
+  } else if (roll < CONFIG.popupChance) type = 'popup';
+  if (type === 'scrollbar' && (state.time < startMs || state.time >= stopMs)) type = 'popup';
+  state.pickups.push({ id: state.nextId++, type, ...randomSpot(state) });
+}
+
+/** The news site's twist: several weapons at once, at fixed times. */
+function dropNews(state) {
+  const { everyMs, count } = CONFIG.news;
+  if (state.time % everyMs !== 0 || !pageRects(state).length) return;
+  if (state.pickups.length >= CONFIG.maxPickups) return;
+  for (let i = 0; i < count; i++) newPickup(state);
+  state.events.push({ type: 'drop' });
+}
+
 function updatePickups(state, dtMs) {
   state.pickups = state.pickups.filter((k) => {
     if (!isOnPage(state, k.x, k.y)) return false;
     let taker = null;
     let nearest = CONFIG.pickupRadius;
     for (const p of state.players) {
-      if (!p.alive || p.weapon || isTrapped(state, p)) continue;
+      if (!p.alive || isTrapped(state, p)) continue;
+      if (k.type === 'blocker' ? p.shield : p.weapon) continue; // no room for it
       const d = Math.hypot(p.x - k.x, p.y - k.y);
       if (d <= nearest) [taker, nearest] = [p, d];
     }
     if (!taker) return true;
-    taker.weapon = k.type;
+    if (k.type === 'blocker') taker.shield = true;
+    else taker.weapon = k.type;
     state.events.push({ type: 'pickup', id: taker.id, weapon: k.type, x: k.x, y: k.y });
     return false;
   });
@@ -328,14 +617,7 @@ function updatePickups(state, dtMs) {
   if (state.pickupTimer > 0) return;
   state.pickupTimer += CONFIG.pickupIntervalMs;
   if (state.pickups.length >= CONFIG.maxPickups || !pageRects(state).length) return;
-  const { startMs, stopMs } = CONFIG.scrollbar;
-  const scrollbar =
-    random(state) >= CONFIG.popupChance && state.time >= startMs && state.time < stopMs;
-  state.pickups.push({
-    id: state.nextId++,
-    type: scrollbar ? 'scrollbar' : 'popup',
-    ...randomSpot(state),
-  });
+  newPickup(state);
 }
 
 function checkWinner(state) {
@@ -355,15 +637,24 @@ export function step(state, inputs, dtMs) {
   state.events = [];
   if (state.over) return state;
   state.time += dtMs;
+  countVotes(state);
   removeSections(state);
   dropScrollbars(state);
+  noteDoomed(state);
   for (const p of state.players) {
-    if (!p.alive) continue;
+    if (!p.alive) {
+      haunt(state, p, inputs[p.id], dtMs);
+      continue;
+    }
     p.pushing = p.push !== 0;
     if (p.pushing) scroll(p, dtMs);
     else if (!isTrapped(state, p)) walk(state, p, inputs[p.id], dtMs);
+    p.slowMs = Math.max(0, p.slowMs - dtMs);
+    p.boostMs = Math.max(0, p.boostMs - dtMs);
   }
   checkFooting(state);
+  if (state.twist === 'cat') updateCat(state, dtMs);
+  if (state.twist === 'news') dropNews(state);
   updatePopups(state, dtMs); // before clicks, so a new outline gets its full 0.4 s
   for (const p of state.players) {
     const at = inputs[p.id]?.click;
@@ -374,12 +665,24 @@ export function step(state, inputs, dtMs) {
   return state;
 }
 
+/** Where a snapshot's player will be ms from now, so a screen can draw without delay. */
+export function predict(view, id, input, ms) {
+  const p = { ...view.players.find((q) => q.id === id) };
+  if (p.push) scroll(p, ms);
+  else if (p.alive && !p.trapped && ms > 0) walk({ ...view, time: view.time + ms }, p, input, ms);
+  return { x: p.x, y: p.y };
+}
+
 /** Everything a screen needs to draw this moment. Safe to send to clients. */
 export function snapshot(state) {
   const round = (n) => Math.round(n * 10) / 10;
   return {
     time: state.time,
     removed: state.removed,
+    order: state.order,
+    votes: tally(state),
+    twist: state.twist,
+    paw: state.paw && { ...state.paw },
     over: state.over,
     winner: state.winner,
     draw: state.draw,
@@ -389,13 +692,20 @@ export function snapshot(state) {
       y: round(p.y),
       alive: p.alive,
       weapon: p.weapon,
+      shield: p.shield,
+      slowMs: p.slowMs,
+      boostMs: p.boostMs,
+      vx: round(p.vx),
+      vy: round(p.vy),
+      ghost: p.ghost,
+      push: p.push,
       trapped: p.alive && isTrapped(state, p),
       outAt: p.outAt,
       outBy: p.outBy,
       outCause: p.outCause,
     })),
     pickups: state.pickups.map((k) => ({ ...k, x: round(k.x), y: round(k.y) })),
-    popups: state.popups.map(({ trapped, ...w }) => ({ ...w, x: round(w.x), y: round(w.y) })),
+    popups: state.popups.map(({ trapped, near, ...w }) => ({ ...w, x: round(w.x), y: round(w.y) })),
     events: state.events,
   };
 }

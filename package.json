@@ -1,12 +1,17 @@
 {
   "name": "cursor-royale",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Last-player-standing browser game set on a shrinking news page",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

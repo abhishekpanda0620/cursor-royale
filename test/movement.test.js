@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONFIG, createGame, isOnPage, step } from '../src/rules.js';
+import { CONFIG, createGame, isOnPage, predict, snapshot, step } from '../src/rules.js';
 import { place, player, run } from './helpers.js';
 
 test('a new game puts every player alive on the page, at different spots', () => {
@@ -74,4 +74,25 @@ test('CONFIG matches the page layout in the brief', () => {
     footer: { x: 0, y: 880, w: 1600, h: 120 },
   });
   assert.deepEqual(CONFIG.searchBar, { x: 500, y: 20, w: 600, h: 80 });
+});
+
+test('drawing ahead from a snapshot matches where the next step puts the player', () => {
+  const s = createGame(1, ['a', 'b']);
+  place(s, 'b', 800, 60);
+  const check = (input) => {
+    const ahead = predict(snapshot(s), 'a', input, 50);
+    step(s, { a: input }, 50);
+    assert.ok(Math.abs(ahead.x - player(s, 'a').x) < 0.11, `${ahead.x} ${player(s, 'a').x}`);
+    assert.ok(Math.abs(ahead.y - player(s, 'a').y) < 0.11);
+  };
+  place(s, 'a', 200, 500);
+  check({ x: 900, y: 700 }); // running
+  place(s, 'a', 100, 5);
+  check({ x: 600, y: -900 }); // sliding along the edge
+  place(s, 'a', 300, 500);
+  player(s, 'a').push = -150;
+  check({ x: 900, y: 900 }); // carried by a scroll
+  player(s, 'a').push = 0;
+  s.popups.push({ id: 1, owner: 'b', x: 200, y: 400, w: 220, h: 160, landed: true, ms: 900, trapped: ['a'] });
+  check({ x: 900, y: 900 }); // trapped
 });

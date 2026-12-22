@@ -62,11 +62,28 @@ test('a trapped player cannot move or use a weapon, and is free after 2 s', () =
   assert.ok(player(s, 'b').x > 500);
 });
 
-test('a pop-up traps its owner too', () => {
+test('a pop-up never traps its owner, only the others under it', () => {
   const s = setup();
+  place(s, 'b', 340, 620);
+  click(s, 'a', 300, 600);
+  const events = run(s, 400, { a: { x: 300, y: 600 } });
+  assert.ok(!isTrapped(s, player(s, 'a')));
+  assert.ok(isTrapped(s, player(s, 'b')));
+  assert.deepEqual(events.find((e) => e.type === 'land').trapped, ['b']);
+  run(s, 100, { a: { x: 400, y: 600 } });
+  assert.equal(player(s, 'a').x, 360);
+});
+
+test('an owner standing under their own window can close it and survives', () => {
+  const s = setup();
+  place(s, 'b', 340, 620);
   click(s, 'a', 300, 600);
   run(s, 400);
-  assert.ok(isTrapped(s, player(s, 'a')));
+  const x = closeButton(s.popups[0]);
+  place(s, 'a', x.x - 20, x.y + 20);
+  click(s, 'a', x.x, x.y);
+  assert.ok(player(s, 'a').alive);
+  assert.equal(player(s, 'b').alive, false);
 });
 
 test('walking under a window that already landed does not trap', () => {

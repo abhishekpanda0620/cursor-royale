@@ -1,47 +1,54 @@
 import {
-  CONFIG, clamp, closeButton, createGame, flashingSection, pageRects, snapshot, step,
+  CONFIG, clamp, closeButton, createGame, flashingSection, orderOf, pageRects, predict, random, snapshot,
+  sofas, step, voteChoices,
 } from './rules.js';
-import { botInputs, createBots } from './bots.js';
+import {
+  BODY, HEAD, INK, MARIGOLD, SITES, SURFACE, box, paintSite, para, text,
+} from './sites.js';
+import { BOT_NAMES, botInputs, createBots } from './bots.js';
+import { bestTarget, hint } from './hints.js';
+import { isMuted, setMuted, sound } from './sound.js';
+import { readStats, record, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
-const ctx = canvas.getContext('2d');
+const arena = canvas.getContext('2d');
+let ctx = arena; // where the drawing functions draw; the how-to scenes borrow them
 const { w: W, h: H } = CONFIG.world;
-const SLAB = 'Rockwell, "Roboto Slab", "Bitstream Charter", "DejaVu Serif", Georgia, serif';
-const BODY = 'Verdana, "DejaVu Sans", Geneva, sans-serif';
-const INK = '#1d2733';
-const MUTED = '#55636f';
-const PINE = '#12544b';
-const MARIGOLD = '#f4b731';
 const ALARM = '#d92d3a';
 const COLOURS = ['#2457d6', '#e8590c', '#c2188b', '#1f8a3b', '#7a35e0', '#0b8fa8', '#8a5422', '#3c4654'];
-const BOT_NAMES = ['Clickbert', 'Tabitha', 'Lagatha', 'Cookie', 'Captcha', 'Dot Matrix', 'Buffering', 'Alt Delete'];
 const SECTION_NAMES = {
   footer: 'Footer', sidebar: 'Sidebar', article: 'Article', hero: 'Main photo', header: 'Header',
 };
+const WEAPONS = { popup: 'Pop-up', scrollbar: 'Scrollbar', spinner: 'Spinner', blocker: 'Ad blocker' };
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ---------------------------------------------------------------- game loop
 
 const mouse = { x: W / 2, y: H / 2, moved: false };
+let demo = null; // a bots-only match shown behind the start screen and lobby
 let session = null; // the running match: { prev, cur, me, people, frame(now), click(at) }
 let effects = [];
+let hudFor = null; // the state the HUD shows now; it only changes 20 times a second
 
-/** One human against bots, simulated right here. */
-function offlineSession(name) {
+/** One human against bots, simulated right here. Without a name, only bots play. */
+function offlineSession(name = null) {
+  const human = name !== null;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   const ids = Array.from({ length: CONFIG.match.fillTo }, (_, i) => `p${i}`);
-  const state = createGame(seed, ids);
-  const bots = createBots(ids.slice(1), seed);
+  const look = otherSite();
+  const state = createGame(seed, ids, { twist: SITES[look].twist.id, extras: true });
+  const bots = createBots(human ? ids.slice(1) : ids, seed);
   const people = {};
   ids.forEach((id, i) => {
-    people[id] = { name: i ? BOT_NAMES[i - 1] : name, colour: COLOURS[i] };
+    people[id] = { name: human && i === 0 ? name : BOT_NAMES[human ? i - 1 : i], colour: COLOURS[i] };
   });
   let last = null;
   let owed = 0; // simulated time still to run
   let click = null;
   const s = {
-    me: ids[0],
+    look,
+    me: human ? ids[0] : null,
     people,
     prev: snapshot(state),
     cur: snapshot(state),
@@ -54,12 +61,42 @@ function offlineSession(name) {
         owed -= CONFIG.stepMs;
         if (state.over) continue;
         const inputs = botInputs(bots, state);
-        inputs[s.me] = { ...target(s), click };
+        if (human) inputs[s.me] = { ...target(s), click };
         click = null;
         step(state, inputs, CONFIG.stepMs);
         advance(s, snapshot(state), now);
       }
       return owed / CONFIG.stepMs;
+    },
+  };
+  return s;
+}
+
+/** A match run by the server. This only draws it and reports the mouse. */
+function onlineSession(match) {
+  const people = {};
+  for (const p of match.people) people[p.id] = { name: p.name, colour: COLOURS[p.colour] };
+  let sentAt = 0;
+  let sent = '';
+  const s = {
+    online: true,
+    look: match.look,
+    me: online.me,
+    people,
+    prev: match.s,
+    cur: match.s,
+    at: performance.now(), // when cur arrived
+    recorded: !match.s.players.find((p) => p.id === online.me)?.alive, // back after going out
+    click(at) { sendOnline({ t: 'click', ...at }); },
+    frame(now) {
+      if (now - sentAt >= CONFIG.stepMs && mouse.moved) {
+        const { x, y } = target(s);
+        const msg = JSON.stringify({ t: 'in', x: Math.round(x), y: Math.round(y) });
+        if (msg !== sent) sendOnline(msg);
+        sent = msg;
+        sentAt = now;
+      }
+      return clamp((now - s.at) / CONFIG.stepMs, 0, 1);
     },
   };
   return s;
@@ -74,28 +111,168 @@ function target(s) {
 function advance(s, next, now) {
   s.prev = s.cur;
   s.cur = next;
-  for (const e of next.events) addEffect(s, e, now);
+  for (const e of next.events) {
+    addEffect(s, e, now);
+    react(s, e, now);
+  }
   if (next.over && !s.finished) {
     s.finished = true;
+    saveResult(s);
+    if (next.winner && next.winner === s.me) {
+      addEffect(s, { type: 'confetti', id: s.me }, now);
+      callOut('Last cursor standing!', MARIGOLD, now, 1300);
+      sound('win');
+    }
     setTimeout(() => { if (session === s) showResults(s); }, 1200);
   }
 }
 
+let shout = null; // the big line across the arena: { label, colour, start, ms }
+let shake = null; // { start, power }
+
+function callOut(label, colour, now, ms = 1500) {
+  shout = { label, colour, start: now, ms };
+}
+
+/** Turns an event into the big line, a jolt and a line in the feed. */
+function react(s, e, now) {
+  if (e.type === 'remove') shake = { start: now, power: 17, ms: 750 };
+  if (e.type === 'swat') shake = { start: now, power: 7 };
+  if (e.type === 'out') addFeed(s, e);
+  if (s.me === null) return;
+  const mine = e.id === s.me;
+  if (e.type === 'land') sound(e.trapped.includes(s.me) ? 'trapped' : 'land');
+  else if (e.type === 'closeCall' && mine) {
+    s.closeCalls = (s.closeCalls ?? 0) + 1;
+    callOut('Close call!', MARIGOLD, now, 900);
+    sound('closeCall');
+  } else if (e.type === 'voted') {
+    callOut(`Ghosts chose: ${SECTION_NAMES[e.section]}`, ALARM, now);
+    sound('voted');
+  } else if (['remove', 'swat', 'scroll', 'slow', 'drop', 'close'].includes(e.type)) sound(e.type);
+  else if (mine && (e.type === 'pickup' || e.type === 'block')) sound(e.type);
+  if (e.type !== 'out') return;
+  const left = s.cur.players.filter((p) => p.alive).length;
+  if (e.id === s.me) {
+    shake = { start: now, power: 18 };
+    const ends = { deleted: 'You were deleted', pushed: 'Scrolled off the page', removed: 'Gone with the page', swatted: 'Swatted!' };
+    callOut(ends[e.cause], ALARM, now, 2200);
+    sound('out');
+    saveResult(s);
+  } else if (e.by === s.me) {
+    shake = { start: now, power: 10 };
+    callOut(`Deleted ${nameOf(s, e.id)}!`, s.people[s.me].colour, now);
+    sound('knockout');
+  } else if (left === 2 && s.cur.players.find((p) => p.id === s.me).alive) {
+    callOut('Final two', INK, now);
+  }
+}
+
+/** One line in the corner per knockout. Names go in as text, never as HTML. */
+function addFeed(s, e) {
+  const line = document.createElement('li');
+  const add = (label, colour) => {
+    const part = document.createElement('span');
+    part.textContent = label;
+    if (colour) part.style.background = colour;
+    line.append(part);
+  };
+  const how = { deleted: 'deleted', pushed: 'scrolled off' };
+  if (e.by) add(nameOf(s, e.by), s.people[e.by]?.colour);
+  add(e.by ? how[e.cause] : e.cause === 'swatted' ? 'The cat swatted' : 'The page took');
+  add(nameOf(s, e.id), s.people[e.id].colour);
+  $('feed').append(line);
+  while ($('feed').children.length > 4) $('feed').firstChild.remove();
+  setTimeout(() => line.remove(), 5000);
+}
+
+function clearStage() {
+  effects = [];
+  shout = null;
+  shake = null;
+  $('feed').replaceChildren();
+}
+
 function play(next) {
   session = next;
-  effects = [];
+  demo = null;
+  setSite(next.look);
+  clearStage();
+  if (next.cur.time < 1000) callOut(SITES[site].twist.name, MARIGOLD, performance.now(), 1800);
   show(null);
 }
 
+let idleAt = 0; // when the scene behind the menus was last drawn
+
 function loop(now) {
+  requestAnimationFrame(loop);
   if (session) {
     const t = session.frame(now);
     draw(session, t, now);
     updateHud(session);
   } else {
-    drawIdle();
+    if (now - idleAt < 30) return; // half speed is plenty behind a menu
+    idleAt = now;
+    if (calm.matches) {
+      drawIdle();
+    } else {
+      if (!demo || demo.finished) {
+        demo = offlineSession();
+        setSite(demo.look);
+        clearStage();
+      }
+      draw(demo, demo.frame(now), now);
+      if (hudFor !== demo.cur) updatePanels(demo);
+      hudFor = demo.cur;
+    }
+    if (!$('start').hidden && !$('basics').classList.contains('off')) drawScenes(now);
   }
-  requestAnimationFrame(loop);
+}
+
+// ------------------------------------------------------------------- stats
+
+const STATS_KEY = 'cursor-royale-stats';
+
+function loadStats() {
+  try {
+    return readStats(localStorage.getItem(STATS_KEY));
+  } catch {
+    return readStats(null); // storage can be blocked
+  }
+}
+
+/** This player's match in numbers, so far. */
+function matchResult(s) {
+  const me = s.cur.players.find((p) => p.id === s.me);
+  const beaten = s.cur.players.filter((p) => p.outBy === s.me);
+  return {
+    won: s.cur.over && s.cur.winner === s.me,
+    kills: beaten.length,
+    scrolled: beaten.filter((p) => p.outCause === 'pushed').length,
+    closeCalls: s.closeCalls ?? 0,
+    survivedMs: me.outAt ?? s.cur.time,
+    cause: me.outCause,
+  };
+}
+
+/** Counts the match once, as soon as this player is out or has won. */
+function saveResult(s) {
+  if (s.me === null || s.recorded) return;
+  s.recorded = true;
+  const old = loadStats();
+  const now = record(old, matchResult(s));
+  if (old.matches && now.bestMs > old.bestMs) s.news = 'New longest life!';
+  if (now.bestStreak > old.bestStreak && now.streak > 1) s.news = `New best streak: ${now.streak} wins!`;
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(now));
+  } catch { /* played, but not remembered */ }
+}
+
+function showStats() {
+  const { matches, wins, streak, bestStreak, bestMs, kills } = loadStats();
+  $('record').hidden = !matches;
+  $('record').textContent = `Won ${wins} of ${matches}. Streak ${streak} (best ${bestStreak}). `
+    + `Longest life ${clock(bestMs)}. Rivals deleted: ${kills}.`;
 }
 
 // ------------------------------------------------------------------- input
@@ -111,19 +288,30 @@ function toWorld(e) {
 addEventListener('pointermove', (e) => Object.assign(mouse, toWorld(e), { moved: true }));
 canvas.addEventListener('pointerdown', (e) => {
   Object.assign(mouse, toWorld(e), { moved: true });
-  if (e.button === 0) session?.click({ x: mouse.x, y: mouse.y });
+  if (e.button !== 0 || !session) return;
+  session.click({ x: mouse.x, y: mouse.y });
+  addEffect(session, { type: 'tap', id: session.me, x: mouse.x, y: mouse.y }, performance.now());
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ----------------------------------------------------------------- screens
 
+const IDLE_HINT = {
+  start: 'Pick a name and start. You need a mouse and about two minutes.',
+  lobby: 'Waiting in the room. The match has not started yet.',
+};
+
 function show(id) {
   for (const screen of document.querySelectorAll('.screen')) screen.hidden = screen.id !== id;
+  if (id !== 'start') freeScenes();
   $('quit').hidden = true;
+  $('exit').hidden = true;
   $('weapon').hidden = !session;
   $('left').hidden = !session;
   if (session) return;
-  setText('next', 'scrollfordgazette.example');
+  setText('hint', IDLE_HINT[id] ?? '');
+  $('hint').className = '';
+  setText('next', SITES[site].url);
   setText('countdown', '');
   $('loading').style.transform = 'scaleX(0)';
   $('address').classList.remove('warn');
@@ -133,29 +321,207 @@ const myName = () => $('name').value.trim().slice(0, CONFIG.match.maxName) || 'P
 
 $('startForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  play(offlineSession(myName()));
+  if (e.submitter?.id === 'joinRoom' && linkedRoom()) {
+    enterRoom({ t: 'join', room: linkedRoom(), name: myName() });
+  } else {
+    play(offlineSession(myName()));
+  }
 });
-for (const id of ['again', 'quit']) {
-  $(id).addEventListener('click', () => play(offlineSession(myName())));
+$('createRoom').addEventListener('click', () => enterRoom({ t: 'create', name: myName() }));
+$('quit').addEventListener('click', () => play(offlineSession(myName())));
+$('exit').addEventListener('click', leaveRoom);
+$('again').addEventListener('click', () => {
+  if (online) sendOnline({ t: 'start' });
+  else play(offlineSession(myName()));
+});
+$('startMatch').addEventListener('click', () => sendOnline({ t: 'start' }));
+$('menu').addEventListener('click', leaveRoom);
+$('leave').addEventListener('click', leaveRoom);
+
+/** Back to the start screen, giving up the place in a room if there is one. */
+function leaveRoom() {
+  if (online) {
+    sendOnline({ t: 'leave' });
+    forgetRoom();
+  }
+  goHome();
 }
-$('menu').addEventListener('click', () => {
-  session = null;
-  show('start');
+
+$('copy').addEventListener('click', async () => {
+  $('link').select();
+  try {
+    await navigator.clipboard.writeText($('link').value);
+  } catch {
+    document.execCommand('copy'); // plain http on a local network has no clipboard API
+  }
+  $('copy').textContent = 'Copied';
+  setTimeout(() => { $('copy').textContent = 'Copy link'; }, 1500);
 });
 
+function goHome(notice = '') {
+  dropConnection();
+  session = null;
+  const invited = Boolean(linkedRoom());
+  $('joinRoom').hidden = !invited;
+  $('createRoom').hidden = invited;
+  $('roomHelp').textContent = invited
+    ? 'You were invited to a room. Join it to play against whoever sent you the link.'
+    : 'A room gives you a link, so up to 7 friends can join.';
+  $('playBots').classList.toggle('primary', !invited);
+  $('notice').textContent = notice;
+  $('notice').hidden = !notice;
+  showStats();
+  show('start');
+}
+
+// ------------------------------------------------------------------ online
+
+/** The room this tab is in: { ws, room, token, me, host, members, playing, entering, lostAt }. */
+let online = null;
+
+const linkedRoom = () => new URLSearchParams(location.search).get('room');
+const seatKey = (room) => `cursor-royale:${room}`; // the token, kept for this tab only
+
+function forgetRoom() {
+  if (online?.room) sessionStorage.removeItem(seatKey(online.room));
+  history.replaceState(null, '', location.pathname);
+}
+
+function dropConnection() {
+  const old = online;
+  online = null;
+  old?.ws.close();
+}
+
+function sendOnline(msg) {
+  if (online?.ws.readyState !== WebSocket.OPEN) return;
+  online.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+}
+
+function enterRoom(first) {
+  dropConnection();
+  online = { room: first.room, token: first.token, entering: true };
+  dial(first);
+}
+
+function dial(first) {
+  const room = online;
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  room.ws = ws;
+  ws.addEventListener('open', () => ws.send(JSON.stringify(first)));
+  ws.addEventListener('message', (e) => {
+    if (online !== room || room.ws !== ws) return;
+    const msg = JSON.parse(e.data);
+    RECEIVE[msg.t]?.(msg);
+  });
+  ws.addEventListener('close', (e) => {
+    if (online !== room || room.ws !== ws) return;
+    if (e.code === 4000) {
+      goHome('You opened this room in another tab.');
+      return;
+    }
+    if (!room.token) {
+      goHome('Could not reach the server.');
+      return;
+    }
+    room.lostAt ??= performance.now();
+    if (performance.now() - room.lostAt > CONFIG.net.rejoinMs) {
+      forgetRoom();
+      goHome('Connection lost. Your place in the room is gone.');
+      return;
+    }
+    show('lost');
+    setTimeout(() => {
+      if (online === room) dial({ t: 'rejoin', room: room.room, token: room.token });
+    }, 500);
+  });
+}
+
+const RECEIVE = {
+  joined(msg) {
+    Object.assign(online, { room: msg.room, me: msg.you, token: msg.token, lostAt: null, entering: true });
+    sessionStorage.setItem(seatKey(msg.room), msg.token);
+    history.replaceState(null, '', `?room=${encodeURIComponent(msg.room)}`);
+    $('link').value = location.href;
+  },
+  room(msg) {
+    const { host, members, playing, series } = msg;
+    const most = Math.max(1, ...Object.values(series.wins));
+    const leaders = Object.keys(series.wins).filter((id) => series.wins[id] === most);
+    Object.assign(online, { host, members, playing, series, crown: leaders.length === 1 ? leaders[0] : null });
+    if (online.entering && !msg.playing) {
+      session = null;
+      show('lobby');
+    }
+    online.entering = false;
+    updateRoom();
+  },
+  match(msg) {
+    play(onlineSession(msg));
+  },
+  state(msg) {
+    if (!session?.online) return;
+    session.at = performance.now();
+    advance(session, msg.s, session.at);
+  },
+  error(msg) {
+    if (msg.code === 'no-room' || msg.code === 'room-failed') {
+      forgetRoom();
+      goHome(msg.message);
+    } else if (msg.code === 'no-seat') {
+      sessionStorage.removeItem(seatKey(online.room));
+      goHome(session ? msg.message : '');
+    } else if (!online.me) {
+      goHome(msg.message); // could not get in: full, or already playing
+    }
+  },
+};
+
+/** Refreshes whatever depends on who is in the room and who hosts it. */
+function updateRoom() {
+  const hosting = online.host === online.me;
+  const hostName = online.members.find((m) => m.id === online.host)?.name;
+  const empty = Math.max(0, CONFIG.match.fillTo - online.members.length);
+  const seats = Array.from({ length: empty }, () => ({
+    name: 'Empty place', colour: '#cfd6dc', note: 'a bot plays if nobody joins', kind: 'empty',
+  }));
+  listPeople($('members'), online.members.map((m) => ({
+    name: m.name,
+    kind: m.id === online.me ? 'mine' : '',
+    colour: COLOURS[m.colour],
+    note: [m.id === online.me && 'you', m.id === online.host && 'host', !m.connected && 'reconnecting']
+      .filter(Boolean).join(', '),
+  })).concat(seats));
+  const waiting = hosting ? '' : `Waiting for ${hostName} to start.`;
+  $('again').textContent = online.series.champions ? 'New series' : 'Next round';
+  $('startMatch').hidden = !hosting;
+  $('lobbyNotice').textContent = waiting;
+  $('again').hidden = !hosting;
+  $('resultNotice').textContent = waiting;
+}
+
+const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
+const TIPS = {
+  deleted: 'Tip: a dashed box means a window lands there in under half a second. Keep moving so you are never under one.',
+  pushed: 'Tip: a scrollbar moves you 150 px. Until 2:00 on the clock, stay clear of the top and bottom edges.',
+  removed: 'Tip: when a section flashes red you have 5 seconds. Head for the search bar, it is always last to go.',
+  swatted: 'Tip: the cat shows its paw for almost a second first. Near the top or bottom edge, get well clear.',
+};
 const nameOf = (s, id) => s.people[id]?.name ?? 'Someone';
 
 function fate(s, p) {
   if (p.alive) return 'last one standing';
   if (p.outCause === 'deleted') return `deleted by ${nameOf(s, p.outBy)}`;
   if (p.outCause === 'pushed') return `scrolled off by ${nameOf(s, p.outBy)}`;
+  if (p.outCause === 'swatted') return 'swatted off by the cat';
   return 'went down with the page';
 }
 
 /** Rows for the results and lobby lists. Names go in as text, never as HTML. */
 function listPeople(list, rows) {
-  list.replaceChildren(...rows.map(({ colour, name, note }) => {
+  list.replaceChildren(...rows.map(({ colour, name, note, kind }) => {
     const li = document.createElement('li');
+    if (kind) li.className = kind;
     const swatch = document.createElement('span');
     const who = document.createElement('span');
     const about = document.createElement('span');
@@ -170,17 +536,50 @@ function listPeople(list, rows) {
   }));
 }
 
+function roundsWon(s, id) {
+  const n = s.online ? online.series.wins[id] ?? 0 : 0;
+  return n ? ` (${n} ${n === 1 ? 'round' : 'rounds'} won)` : '';
+}
+
+/** How the best of five stands. */
+function seriesText(s) {
+  const { round, of, wins, champions } = online.series;
+  const names = (ids) => ids.map((id) => (id === s.me ? 'you' : nameOf(s, id))).join(' and ');
+  const lead = Math.max(0, ...Object.values(wins));
+  const rounds = `${lead} ${lead === 1 ? 'round' : 'rounds'}`;
+  if (champions?.length === 1) {
+    return champions[0] === s.me ? `You win the series with ${rounds}!` : `${nameOf(s, champions[0])} wins the series with ${rounds}.`;
+  }
+  if (champions) return champions.length ? `The series is shared by ${names(champions)}, ${rounds} each.` : 'Nobody wins the series.';
+  const top = Object.keys(wins).filter((id) => wins[id] === lead);
+  return `Round ${round} of ${of}. ${top.length ? `Most rounds won: ${names(top)}, with ${lead}.` : 'No winner yet.'}`;
+}
+
 function showResults(s) {
   const { players, winner, draw: tied, time } = s.cur;
   const kills = players.filter((p) => p.outBy === s.me).length;
   if (tied) $('verdict').textContent = 'Nobody wins';
   else $('verdict').textContent = winner === s.me ? 'You win' : `${nameOf(s, winner)} wins`;
-  $('summary').textContent =
-    `The match lasted ${clock(time)}. You took out ${kills} ${kills === 1 ? 'rival' : 'rivals'}.`;
   const ranked = players.slice().sort((a, b) => (b.outAt ?? Infinity) - (a.outAt ?? Infinity));
+  const me = players.find((p) => p.id === s.me);
+  // Players who went out in the same step share the better place.
+  const place = 1 + players.filter((p) => (p.outAt ?? Infinity) > (me.outAt ?? Infinity)).length;
+  $('summary').textContent = `You came ${ORDINAL[place]} of ${players.length} and deleted `
+    + `${kills || 'no'} ${kills === 1 ? 'rival' : 'rivals'}. The match lasted ${clock(time)}.`;
+  $('award').textContent = `${titleFor(matchResult(s))}. ${s.news ?? ''}`;
+  $('series').textContent = s.online ? seriesText(s) : '';
+  $('tip').textContent = TIPS[me.outCause] ?? '';
   listPeople($('ranking'), ranked.map((p) => ({
-    ...s.people[p.id], note: fate(s, p),
+    ...s.people[p.id], note: fate(s, p) + roundsWon(s, p.id), kind: p.id === s.me ? 'mine' : '',
   })));
+  if (s.online) {
+    updateRoom();
+  } else {
+    $('again').hidden = false;
+    $('again').textContent = 'Play again';
+    $('resultNotice').textContent = '';
+  }
+  $('menu').textContent = s.online ? 'Leave room' : 'Back to start';
   show('results');
   $('again').focus();
 }
@@ -199,8 +598,8 @@ function setText(id, text) {
 
 /** What goes next, how long until then, and how long that wait is in total. */
 function nextRemoval(view) {
-  const { removalOrder, removalIntervalMs, barShrinkStartMs, barShrinkMs } = CONFIG;
-  const id = removalOrder[view.removed];
+  const { removalIntervalMs, barShrinkStartMs, barShrinkMs } = CONFIG;
+  const id = orderOf(view)[view.removed];
   if (id) {
     const left = (view.removed + 1) * removalIntervalMs - view.time;
     return { text: `Next to go: ${SECTION_NAMES[id]}`, left, total: removalIntervalMs };
@@ -211,209 +610,328 @@ function nextRemoval(view) {
   return { text: 'Page gone', left: barShrinkStartMs + barShrinkMs - view.time, total: barShrinkMs };
 }
 
+let heldShown;
+function drawHeld(type) {
+  if (type === heldShown) return;
+  heldShown = type;
+  const g = $('weaponIcon').getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, 68, 60);
+  $('weaponIcon').hidden = !type;
+  if (type) drawOn(g, () => drawIcon(type, 34, 30, 1.4));
+}
+
+let rosterShown = '';
+function drawRoster(s, alive) {
+  const key = `${alive} ${s.cur.players.map((p) => s.people[p.id].colour + p.alive).join()}`;
+  if (key === rosterShown) return;
+  rosterShown = key;
+  $('roster').replaceChildren(...s.cur.players.map((p) => {
+    const mark = document.createElement('span');
+    mark.style.background = s.people[p.id].colour;
+    if (p.id === s.me) mark.classList.add('me');
+    if (!p.alive) mark.classList.add('out');
+    return mark;
+  }));
+}
+
+/** Rebuilds part of the page only when what it shows has changed. */
+const shown = {};
+function refresh(id, key, build) {
+  if (shown[id] === key) return;
+  shown[id] = key;
+  build();
+}
+
+function lineItem(className, ...parts) {
+  const li = document.createElement('li');
+  li.className = className;
+  for (const part of parts) {
+    const span = document.createElement('span');
+    span.textContent = part;
+    li.append(span);
+  }
+  return li;
+}
+
+/** Ahead of everyone else in the room's series. */
+const isLeader = (s, id) => Boolean(s.online && online?.crown === id);
+
+/** The panels beside the arena: who is in, and what goes when. */
+function updatePanels(s) {
+  if ($('sidePlayers').hidden) return;
+  const doing = { popup: 'Has a pop-up', scrollbar: 'Has a scrollbar', spinner: 'Has a spinner' };
+  const rows = s.cur.players.map((p) => {
+    let state = doing[p.weapon] ?? 'Unarmed';
+    if (!p.alive) state = fate(s, p);
+    else if (p.trapped) state = 'Trapped!';
+    const kind = [!p.alive && 'gone', p.trapped && 'stuck', p.id === s.me && 'mine'].filter(Boolean).join(' ');
+    const { name, colour } = s.people[p.id];
+    return { name: isLeader(s, p.id) ? `👑 ${name}` : name, colour, state, kind };
+  });
+  refresh('players', JSON.stringify(rows), () => {
+    $('playerList').replaceChildren(...rows.map((r) => {
+      const li = lineItem(r.kind, r.name, r.state);
+      li.style.setProperty('--who', r.colour);
+      return li;
+    }));
+  });
+  if ($('sidePage').hidden) return;
+
+  const { removalIntervalMs, barShrinkStartMs } = CONFIG;
+  const removalOrder = orderOf(s.cur);
+  const { time, removed } = s.cur;
+  const flashing = flashingSection(s.cur);
+  const steps = removalOrder.map((id, i) => ({
+    name: SECTION_NAMES[id],
+    left: clock((i + 1) * removalIntervalMs - time),
+    kind: i < removed ? 'gone' : i > removed ? '' : flashing ? 'stuck' : 'mine',
+  }));
+  steps.push({
+    name: 'Search bar',
+    left: time < barShrinkStartMs ? clock(barShrinkStartMs - time) : 'shrinking',
+    kind: removed === removalOrder.length ? 'stuck' : '',
+  });
+  refresh('page', JSON.stringify(steps), () => {
+    $('sectionList').replaceChildren(...steps.map((x) => lineItem(x.kind, x.name, x.kind === 'gone' ? 'deleted' : x.left)));
+    drawMap(removalOrder, removed, flashing);
+  });
+}
+
+/** A thumbnail of the page: solid, about to go, gone. */
+function drawMap(order, removed, flashing) {
+  const g = $('map').getContext('2d');
+  const k = $('map').width / W;
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.clearRect(0, 0, W, H);
+  order.forEach((id, i) => {
+    const r = CONFIG.sections[id];
+    const fill = id === flashing ? ALARM : i === removed ? MARIGOLD : '#cfd8e3';
+    box(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, i < removed ? '#232d3c' : fill, 22);
+  });
+  const b = CONFIG.searchBar;
+  box(g, b.x, b.y, b.w, b.h, '#ffffff', 22);
+}
+
 function updateHud(s) {
+  if (hudFor === s.cur) return;
+  hudFor = s.cur;
+  updatePanels(s);
   const me = s.cur.players.find((p) => p.id === s.me);
   const next = nextRemoval(s.cur);
-  const held = { popup: 'Holding: Pop-up', scrollbar: 'Holding: Scrollbar' };
-  let weapon = held[me.weapon] ?? 'No weapon';
-  if (!me.alive) weapon = `You: ${fate(s, me)}`;
-  else if (me.trapped) weapon = 'Trapped!';
-  setText('weapon', weapon);
+  setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ' + ad blocker' : ''));
+  drawHeld(me.weapon);
+  const now = hint(s.cur, s.me, (id) => nameOf(s, id));
+  s.tone = now.tone;
+  setText('hint', now.text);
+  $('hint').className = now.tone;
   setText('next', next.text);
   setText('countdown', clock(next.left));
   const alive = s.cur.players.filter((p) => p.alive).length;
-  setText('left', `${alive} ${alive === 1 ? 'player' : 'players'} left`);
+  setText('leftText', `${alive} ${alive === 1 ? 'player' : 'players'} left`);
+  drawRoster(s, alive);
   $('loading').style.transform = `scaleX(${clamp(1 - next.left / next.total, 0, 1)})`;
   $('address').classList.toggle('warn', next.left <= CONFIG.flashMs);
-  $('quit').hidden = me.alive || !$('results').hidden;
+  const watching = !me.alive && $('results').hidden;
+  $('quit').hidden = !watching || Boolean(s.online);
+  $('exit').hidden = !watching;
+  setText('exit', s.online ? 'Leave room' : 'Back to start');
+  const second = Math.ceil(next.left / 1000);
+  if (me.alive && !s.cur.over && next.left <= CONFIG.flashMs && second !== s.ticked) sound('tick');
+  s.ticked = second;
 }
 
 // --------------------------------------------------------------- the page
 
-/** The whole news page as one picture. Sections are cut out of it when drawing. */
-let page = null;
+/** The whole website as one picture. Sections are cut out of it when drawing. */
+const page = document.createElement('canvas');
+const MAX_SCALE = 1; // canvas memory grows with the square of this
 let scale = 1;
+let site = 0; // index in SITES
 
-function resize() {
-  const box = $('stage').getBoundingClientRect();
-  const fit = Math.max(0.1, Math.min(box.width / W, box.height / H));
+/** A random website, but not the one on screen. */
+function otherSite() {
+  return (site + 1 + Math.floor(Math.random() * (SITES.length - 1))) % SITES.length;
+}
+
+function setSite(look) {
+  site = look % SITES.length;
+  if (!session) setText('next', SITES[site].url);
+  printPage();
+}
+
+function printPage() {
+  const g = page.getContext('2d');
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  paintSite(g, SITES[site], scale);
+}
+
+/** Fits the arena, and gives any room left beside it to the side panels. */
+function fitStage() {
+  const stage = $('stage').getBoundingClientRect();
+  const fit = Math.max(0.1, Math.min(stage.width / W, stage.height / H));
+  const spare = stage.width - W * fit;
+  const both = spare >= 400;
+  const one = spare >= 130;
+  const left = one && !both ? spare : spare / 2;
+  $('sidePlayers').hidden = !one;
+  $('sidePage').hidden = !both;
+  $('sidePlayers').style.width = `${left}px`;
+  $('sidePage').style.width = `${spare - left}px`;
+  document.body.classList.toggle('roomy', one);
+
   canvas.style.width = `${W * fit}px`;
   canvas.style.height = `${H * fit}px`;
-  scale = fit * (devicePixelRatio || 1);
-  canvas.width = Math.round(W * scale);
-  canvas.height = Math.round(H * scale);
-  page = document.createElement('canvas');
-  page.width = canvas.width;
-  page.height = canvas.height;
-  const g = page.getContext('2d');
-  g.scale(scale, scale);
-  paintPage(g);
+  canvas.style.left = `${left}px`;
+  canvas.style.top = `${(stage.height - H * fit) / 2}px`;
+  hudFor = null; // a panel may just have appeared
+  return Math.min(fit * (devicePixelRatio || 1), MAX_SCALE);
 }
 
-function box(g, x, y, w, h, fill, radius = 0) {
-  g.fillStyle = fill;
-  g.beginPath();
-  g.roundRect(x, y, w, h, radius);
-  g.fill();
-}
-
-function text(g, str, x, y, font, fill, align = 'left') {
-  g.font = font;
-  g.fillStyle = fill;
-  g.textAlign = align;
-  g.textBaseline = 'alphabetic';
-  g.fillText(str, x, y);
-}
-
-/** Draws wrapped text and returns the y of the line after it. */
-function para(g, str, x, y, width, lineHeight, font, fill) {
-  g.font = font;
-  let line = '';
-  for (const word of str.split(' ')) {
-    if (line && g.measureText(`${line} ${word}`).width > width) {
-      text(g, line, x, y, font, fill);
-      y += lineHeight;
-      line = word;
-    } else {
-      line = line ? `${line} ${word}` : word;
-    }
+/** Gives the canvases new pixels, but only when they need a different number of them. */
+function sharpen(wanted) {
+  const width = Math.round(W * wanted);
+  if (canvas.width === width) return;
+  scale = wanted;
+  for (const c of [canvas, page]) {
+    c.width = width;
+    c.height = Math.round(H * scale);
   }
-  text(g, line, x, y, font, fill);
-  return y + lineHeight;
-}
-
-function paintPage(g) {
-  box(g, 0, 0, W, H, '#ffffff');
-  paintHeader(g);
-  paintHero(g);
-  paintArticle(g);
-  paintSidebar(g);
-  paintFooter(g);
-}
-
-function paintHeader(g) {
-  box(g, 0, 0, W, 120, PINE);
-  text(g, 'The Scrollford', 32, 52, `600 26px ${SLAB}`, '#cfe3df');
-  text(g, 'Gazette', 32, 98, `bold 50px ${SLAB}`, '#ffffff');
-  box(g, 252, 66, 150, 30, MARIGOLD, 4);
-  text(g, 'Mostly accurate', 327, 86, `bold 14px ${BODY}`, INK, 'center');
-  const b = CONFIG.searchBar;
-  box(g, b.x, b.y, b.w, b.h, '#ffffff', 10);
-  text(g, 'Search 140 years of parking disputes', b.x + 28, b.y + 48, `19px ${BODY}`, MUTED);
-  box(g, b.x + b.w - 116, b.y + 14, 102, 52, MARIGOLD, 6);
-  text(g, 'Search', b.x + b.w - 65, b.y + 47, `bold 18px ${BODY}`, INK, 'center');
-  text(g, '11°, drizzle, sulking', 1568, 50, `16px ${BODY}`, '#cfe3df', 'right');
-  text(g, 'Subscribe    Log in    Give up', 1568, 86, `bold 17px ${BODY}`, '#ffffff', 'right');
-}
-
-function paintHero(g) {
-  // The photo: a boat on a suburban drive.
-  g.save();
-  g.beginPath();
-  g.rect(0, 120, 640, 330);
-  g.clip();
-  box(g, 0, 120, 640, 330, '#a9d3e6');
-  box(g, 0, 350, 640, 100, '#8fbf7a');
-  box(g, 40, 200, 230, 180, '#f0dcc0');
-  g.fillStyle = '#9c4a3c';
-  g.beginPath();
-  g.moveTo(20, 205); g.lineTo(155, 138); g.lineTo(290, 205);
-  g.fill();
-  box(g, 70, 235, 56, 50, '#5f8fa8');
-  box(g, 185, 235, 56, 50, '#5f8fa8');
-  box(g, 130, 300, 50, 80, '#6b4632');
-  g.fillStyle = '#c6cbd0';
-  g.beginPath();
-  g.moveTo(260, 380); g.lineTo(610, 380); g.lineTo(640, 450); g.lineTo(200, 450);
-  g.fill();
-  g.fillStyle = '#ffffff';
-  g.beginPath();
-  g.moveTo(290, 325); g.lineTo(620, 312); g.lineTo(560, 405); g.lineTo(335, 405);
-  g.fill();
-  box(g, 303, 340, 296, 12, '#d8703a');
-  box(g, 380, 268, 130, 54, '#e8edf0', 6);
-  box(g, 392, 278, 46, 26, '#5f8fa8', 3);
-  box(g, 450, 278, 46, 26, '#5f8fa8', 3);
-  box(g, 512, 170, 6, 148, '#6b4632');
-  g.fillStyle = MARIGOLD;
-  g.beginPath();
-  g.moveTo(520, 172); g.lineTo(584, 194); g.lineTo(520, 216);
-  g.fill();
-  g.restore();
-
-  box(g, 640, 120, 460, 330, '#fdf1d2');
-  text(g, 'Local news', 670, 162, `bold 16px ${BODY}`, '#8a3b12');
-  const y = para(g, 'Man clicks “Accept all”, now owns boat', 670, 206, 400, 44, `bold 38px ${SLAB}`, INK);
-  para(g, 'Neighbours say the 40 ft yacht arrived with a note reading “thank you for your preferences”.',
-    670, y + 2, 400, 25, `17px ${BODY}`, MUTED);
-}
-
-function paintArticle(g) {
-  box(g, 0, 450, 1100, 430, '#ffffff');
-  let y = para(g, 'Cursor found idle for nine minutes insists it was “just thinking”',
-    32, 506, 1030, 42, `bold 35px ${SLAB}`, INK);
-  text(g, 'By Paige Turner, Pointer Correspondent. Updated 4 seconds ago, again', 32, y - 6, `15px ${BODY}`, MUTED);
-  y += 34;
-  const font = `16px ${BODY}`;
-  const left = para(g, 'A cursor on Mill Lane was discovered motionless above a “Continue” button on Tuesday, prompting concern from a nearby scrollbar and at least two tabs.',
-    32, y, 320, 25, font, INK);
-  para(g, '“I had a plan,” the arrow told reporters. “Then the page moved.”', 32, left + 12, 320, 25, font, INK);
-  box(g, 384, y - 22, 6, 176, MARIGOLD);
-  para(g, '“It blinked once. We think it was a yes.”', 410, y + 18, 280, 38, `bold 29px ${SLAB}`, PINE);
-  const right = para(g, 'The council has promised a full review of idle pointers, to be published in a format nobody can open.',
-    730, y, 330, 25, font, INK);
-  para(g, 'Residents are advised to keep moving, avoid flashing areas and never trust a window that arrives uninvited.',
-    730, right + 12, 330, 25, font, INK);
-}
-
-function paintSidebar(g) {
-  box(g, 1100, 120, 500, 760, '#e6efed');
-  text(g, 'Most read', 1132, 170, `bold 27px ${SLAB}`, INK);
-  const stories = [
-    'Pigeon elected to parish council, turnout “crumbs”',
-    'Wi-Fi password changed, family meets for first time',
-    'Printer admits it was never out of cyan',
-    'Bakery sells last bun, town enters mourning',
-  ];
-  stories.forEach((story, i) => {
-    const y = 212 + i * 72;
-    text(g, String(i + 1), 1132, y + 12, `bold 38px ${SLAB}`, PINE);
-    para(g, story, 1178, y, 390, 25, `17px ${BODY}`, INK);
-  });
-  box(g, 1132, 500, 436, 176, '#4b2a86', 8);
-  text(g, 'Advertisement', 1152, 526, `13px ${BODY}`, '#d9c9f5');
-  text(g, 'Hot printers', 1152, 572, `bold 36px ${SLAB}`, '#ffffff');
-  text(g, 'near you want ink', 1152, 608, `bold 28px ${SLAB}`, '#ffffff');
-  box(g, 1152, 628, 150, 34, MARIGOLD, 6);
-  text(g, 'Feed them', 1227, 651, `bold 16px ${BODY}`, INK, 'center');
-  text(g, 'Poll: is this page getting smaller?', 1132, 724, `bold 19px ${SLAB}`, INK);
-  [['Yes', 0.62, '62%'], ['Help', 0.38, '38%']].forEach(([label, share, pct], i) => {
-    const y = 746 + i * 52;
-    box(g, 1132, y, 436, 38, '#ffffff', 6);
-    box(g, 1132, y, 436 * share, 38, '#a8d3c8', 6);
-    text(g, label, 1146, y + 25, `bold 16px ${BODY}`, INK);
-    text(g, pct, 1554, y + 25, `16px ${BODY}`, INK, 'right');
-  });
-}
-
-function paintFooter(g) {
-  box(g, 0, 880, W, 120, '#25313d');
-  text(g, 'The Scrollford Gazette', 32, 930, `bold 24px ${SLAB}`, '#ffffff');
-  text(g, 'Printed on recycled opinions since 1884', 32, 962, `15px ${BODY}`, '#b9c5cf');
-  ['About us', 'About you', 'Complaints', 'Complaints about complaints', 'Cookies (oat)'].reduce((x, link) => {
-    text(g, link, x, 944, `16px ${BODY}`, '#dfe7ed');
-    return x + g.measureText(link).width + 44;
-  }, 560);
+  idleAt = 0;
+  printPage();
 }
 
 // ----------------------------------------------------------------- drawing
 
-function drawVoid() {
-  box(ctx, 0, 0, W, H, '#2a303b');
-  ctx.fillStyle = '#323a47';
-  for (let y = 0; y < H; y += 40) {
-    for (let x = (y / 40) % 2 ? 40 : 0; x < W; x += 80) ctx.fillRect(x, y, 40, 40);
+/** Cheap repeatable noise: the same n always gives the same 0 <= value < 1. */
+const noise = (n) => {
+  const v = Math.sin(n * 127.1 + 11.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/** A soft round cloud, painted once and then stamped wherever it is needed. */
+function makePuff(rgb) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  const soft = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  soft.addColorStop(0, `rgb(${rgb} / 1)`);
+  soft.addColorStop(0.5, `rgb(${rgb} / 0.4)`);
+  soft.addColorStop(1, `rgb(${rgb} / 0)`);
+  g.fillStyle = soft;
+  g.fillRect(0, 0, 128, 128);
+  return c;
+}
+const STORM = makePuff('126 87 255');
+const SMOKE = makePuff('196 205 218');
+const EMBER = makePuff('255 120 60');
+
+function puff(sprite, x, y, size, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+  ctx.globalAlpha = 1;
+}
+
+const DOTS = new Path2D();
+for (let y = 20; y < H; y += 40) {
+  for (let x = 20; x < W; x += 40) DOTS.rect(x, y, 3, 3);
+}
+
+/** What is left when the page is gone: a storm over an empty canvas. */
+function drawVoid(now, removed) {
+  box(ctx, 0, 0, W, H, '#0b0f17');
+  ctx.fillStyle = '#263042';
+  ctx.fill(DOTS);
+  if (!removed) return;
+  const clock = calm.matches ? 0 : now;
+  for (let i = 0; i < 18; i++) {
+    const drift = (noise(i) * 2300 + clock * (0.02 + noise(i + 50) * 0.05)) % 2300;
+    const y = noise(i + 90) * H + 40 * Math.sin(clock / 2600 + i);
+    puff(STORM, drift - 350, y, 420 + noise(i + 20) * 420, 0.13 + noise(i + 70) * 0.12);
   }
+}
+
+/** The glowing wall where solid page meets the storm. */
+function drawStormEdge(ground, now) {
+  const pulse = calm.matches ? 0.6 : 0.6 + 0.25 * Math.sin(now / 260);
+  ctx.lineJoin = 'round';
+  for (const [width, alpha] of [[46, 0.16], [28, 0.3], [14, 0.8]]) {
+    ctx.globalAlpha = alpha * pulse;
+    ctx.lineWidth = width;
+    ctx.strokeStyle = '#9b7bff';
+    for (const r of ground) ctx.strokeRect(r.x, r.y, r.w, r.h + 9);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Jagged lines that start at a section's edges and split as they run inward. */
+const cracks = {};
+function cracksIn(r) {
+  if (cracks[r.id]) return cracks[r.id];
+  const dice = { rng: r.w * 31 + r.h * 7 + r.x };
+  const lines = [];
+  const grow = (x, y, angle, steps, born) => {
+    const line = { born, points: [[x, y]] };
+    lines.push(line);
+    for (let i = 0; i < steps; i++) {
+      angle += (random(dice) - 0.5) * 1.7;
+      const length = 10 + random(dice) * 46;
+      x = clamp(x + Math.cos(angle) * length, r.x, r.x + r.w);
+      y = clamp(y + Math.sin(angle) * length, r.y, r.y + r.h);
+      line.points.push([x, y]);
+      if (steps > 4 && random(dice) < 0.3) grow(x, y, angle + (random(dice) < 0.5 ? -0.9 : 0.9), 4, born + i);
+    }
+  };
+  const count = Math.round((r.w + r.h) / 150);
+  for (let i = 0; i < count; i++) {
+    const x = r.x + ((i + random(dice)) / count) * r.w;
+    const top = i % 2 === 0;
+    grow(x, top ? r.y : r.y + r.h, top ? Math.PI / 2 : -Math.PI / 2, 6 + Math.floor(random(dice) * 8), 0);
+  }
+  for (const side of [0, 1]) {
+    grow(r.x + side * r.w, r.y + r.h * (0.3 + 0.4 * random(dice)), side ? Math.PI : 0, 14, 0);
+  }
+  cracks[r.id] = lines;
+  return lines;
+}
+
+/** The warning on a doomed section: storm creeps in, ground cracks, embers rise. k runs 0 to 1. */
+function drawDoom(r, k, now) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  const fromRight = r.id === 'sidebar';
+  const wall = fromRight
+    ? ctx.createLinearGradient(r.x + r.w, 0, r.x, 0)
+    : ctx.createLinearGradient(0, r.y + r.h, 0, r.y);
+  wall.addColorStop(0, `rgb(66 28 150 / ${0.35 + 0.5 * k})`);
+  wall.addColorStop(clamp(0.15 + 0.75 * k, 0, 1), 'rgb(66 28 150 / 0)');
+  box(ctx, r.x, r.y, r.w, r.h, wall);
+
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  for (const [colour, width] of [['#1a0f1f', 5], ['#ffb08a', 1.2]]) {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    for (const { born, points } of cracksIn(r)) {
+      const reach = k * 17 - born; // how many points of this line show
+      if (reach <= 0) continue;
+      ctx.moveTo(...points[0]);
+      for (let i = 1; i < points.length && i <= reach; i++) ctx.lineTo(...points[i]);
+    }
+    ctx.lineWidth = width * (0.5 + k);
+    ctx.stroke();
+  }
+  if (!calm.matches) {
+    for (let i = 0; i < 40 * k; i++) {
+      const life = (now / (1100 + 900 * noise(i)) + noise(i + 5)) % 1;
+      const x = r.x + noise(i + 9) * r.w + 20 * Math.sin(now / 300 + i);
+      puff(EMBER, x, r.y + r.h - life * r.h, 12 + 18 * noise(i + 3), 0.9 * (1 - life));
+    }
+  }
+  ctx.restore();
 }
 
 /** Copy part of the page picture, optionally shifted. */
@@ -422,9 +940,26 @@ function drawPiece(r, dx = 0, dy = 0) {
   ctx.drawImage(page, r.x * scale, r.y * scale, r.w * scale, r.h * scale, r.x + dx, r.y + dy, r.w, r.h);
 }
 
+function drawOn(target, paint) {
+  ctx = target;
+  try { paint(); } finally { ctx = arena; }
+}
+
 function drawIdle() {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   drawPiece({ x: 0, y: 0, w: W, h: H });
+}
+
+/** The warning painted on a section that is about to go. */
+function drawCountdown(r, left) {
+  const label = `Deleting in ${Math.max(1, Math.ceil(left / 1000))}`;
+  const x = r.id === 'header' ? 1350 : r.x + r.w / 2; // the search bar covers the header's middle
+  const y = r.y + r.h / 2;
+  const size = r.id === 'header' || r.id === 'footer' ? 46 : 64;
+  ctx.font = `800 ${size}px ${HEAD}`;
+  const w = ctx.measureText(label).width + 56;
+  box(ctx, x - w / 2, y - size * 0.8, w, size * 1.6, ALARM, 10);
+  text(ctx, label, x, y + size * 0.33, ctx.font, '#ffffff', 'center');
 }
 
 const mix = (a, b, t) => a + (b - a) * t;
@@ -433,15 +968,27 @@ function draw(s, t, now) {
   const { prev, cur } = s;
   const time = mix(prev.time, cur.time, t);
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawVoid();
+  drawVoid(now, cur.removed);
+  if (shake && !calm.matches) {
+    const left = 1 - (now - shake.start) / (shake.ms ?? 380);
+    if (left > 0) ctx.translate(Math.sin(now / 11) * shake.power * left, Math.cos(now / 14) * shake.power * left);
+  }
 
-  const view = { time, removed: cur.removed };
+  const view = { time, removed: cur.removed, order: cur.order };
   const flashing = flashingSection(view);
   const pulse = calm.matches ? 0.5 : 0.5 + 0.2 * Math.sin(time / 90);
-  for (const r of pageRects(view)) {
-    drawPiece(r);
+  const ground = pageRects(view);
+  const me0 = cur.players.find((p) => p.id === s.me);
+  if (cur.removed) drawStormEdge(ground, now);
+  for (const r of ground) box(ctx, r.x, r.y + 9, r.w, r.h, '#9aa7b8', 6);
+  for (const r of ground) {
+    const doom = r.id === flashing
+      ? 1 - ((cur.removed + 1) * CONFIG.removalIntervalMs - time) / CONFIG.flashMs : 0;
+    const rattle = calm.matches ? 0 : 6 * doom * doom;
+    drawPiece(r, rattle * Math.sin(now / 23), rattle * Math.cos(now / 19));
     if (r.id !== flashing && !(r.id === 'searchBar' && time > CONFIG.barShrinkStartMs - CONFIG.flashMs)) continue;
-    ctx.globalAlpha = r.id === 'searchBar' ? pulse * 0.6 : pulse;
+    if (doom) drawDoom(r, doom, now);
+    ctx.globalAlpha = pulse * (r.id === 'searchBar' ? 0.6 : 0.7);
     box(ctx, r.x, r.y, r.w, r.h, ALARM);
     ctx.globalAlpha = 1;
     if (r.id === 'header') { // the bar inside it is the one safe spot
@@ -450,42 +997,193 @@ function draw(s, t, now) {
       ctx.lineWidth = 5;
       ctx.strokeRect(500, 20, 600, 80);
     }
+    if (r.id === flashing) drawCountdown(r, (cur.removed + 1) * CONFIG.removalIntervalMs - time);
   }
 
   drawEffects(now, true);
+  if (cur.twist === 'sofas') drawSofas(ground, time);
+  if (me0 && !me0.alive && !cur.over) drawVotes(cur);
   for (const k of cur.pickups) drawPickup(k, now);
 
   const before = new Map(prev.players.map((p) => [p.id, p]));
   const seen = cur.players.filter((p) => p.alive).map((p) => {
+    // This player's own arrow is drawn ahead, so it answers the mouse at once.
+    if (p.id === s.me && !cur.over) return { ...p, ...predict(cur, p.id, target(s), t * CONFIG.stepMs) };
     const q = before.get(p.id) ?? p;
     return { ...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t) };
   });
   const me = seen.find((p) => p.id === s.me);
 
-  for (const w of cur.popups) if (w.landed) drawWindow(s, w, me);
+  const prize = me && !me.trapped ? bestTarget(cur, me) : null;
+  for (const w of cur.popups) if (w.landed) drawLanding(s, w, me, now);
+  if (prize) drawTarget(prize.x, now);
+  for (const p of seen) drawTrail(s, p);
   for (const p of seen) if (p !== me) drawArrow(s, p, now);
-  if (me) drawArrow(s, me, now);
+  if (me) {
+    if (time < 3500) drawSpotlight(s, me, now);
+    drawArrow(s, me, now);
+    drawGuide(s, me, prize, now);
+  }
   for (const w of cur.popups) if (!w.landed) drawOutline(s, w);
+  for (const p of cur.players) {
+    if (p.alive || !p.ghost) continue;
+    const q = before.get(p.id) ?? p;
+    drawGhost(s, { ...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t) });
+  }
+  if (cur.paw) drawPawShadow(cur.paw, t);
   drawEffects(now, false);
   if (me && !cur.over) drawAim(me);
 
+  if (s.me === null) return;
+  if (me && s.tone === 'danger') drawAlarm(now);
+  drawShout(now);
   ctx.beginPath();
-  ctx.arc(mouse.x, mouse.y, 5, 0, Math.PI * 2);
+  ctx.arc(mouse.x, mouse.y, 6, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 4;
   ctx.strokeStyle = s.people[s.me].colour;
   ctx.stroke();
 }
 
+/** A red glow around the arena while this player is in danger. */
+const GLOW = arena.createRadialGradient(W / 2, H / 2, 640, W / 2, H / 2, 1000);
+GLOW.addColorStop(0, 'rgb(217 45 58 / 0)');
+GLOW.addColorStop(1, 'rgb(217 45 58 / 1)');
+
+function drawAlarm(now) {
+  ctx.globalAlpha = calm.matches ? 0.45 : 0.4 + 0.15 * Math.sin(now / 90);
+  box(ctx, 0, 0, W, H, GLOW);
+  ctx.globalAlpha = 1;
+}
+
+/** The big line: slams in, holds, fades. */
+function drawShout(now) {
+  if (!shout) return;
+  const age = now - shout.start;
+  if (age > shout.ms) {
+    shout = null;
+    return;
+  }
+  const slam = calm.matches ? 1 : 1 + 0.9 * (1 - clamp(age / 130, 0, 1));
+  ctx.save();
+  ctx.globalAlpha = clamp((shout.ms - age) / 350, 0, 1);
+  ctx.translate(W / 2, 300);
+  ctx.rotate(-0.03);
+  ctx.scale(slam, slam);
+  ctx.font = `800 100px ${HEAD}`;
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 30;
+  ctx.strokeStyle = INK;
+  ctx.strokeText(shout.label, 0, 0);
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = shout.colour === INK ? MARIGOLD : '#ffffff';
+  ctx.strokeText(shout.label, 0, 0);
+  text(ctx, shout.label, 0, 0, ctx.font, shout.colour === MARIGOLD ? INK : shout.colour, 'center');
+  ctx.restore();
+}
+
+/** Points from the player's arrow to the most useful thing that is not next to it. */
+function drawGuide(s, me, prize, now) {
+  if (me.trapped || s.cur.over) return;
+  const near = (list) => list.slice()
+    .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+  let to = prize?.x;
+  if (!to && !me.weapon) to = near(s.cur.pickups.filter((k) => !(me.shield && k.type === 'blocker')));
+  if (!to && (me.weapon === 'popup' || me.weapon === 'spinner')) to = near(s.cur.players.filter((p) => p.alive && p.id !== s.me));
+  if (!to || Math.hypot(to.x - me.x, to.y - me.y) < 170) return;
+  const hop = calm.matches ? 0 : 7 * Math.sin(now / 140);
+  ctx.save();
+  ctx.translate(me.x + 14, me.y + 22);
+  ctx.rotate(Math.atan2(to.y - me.y, to.x - me.x));
+  ctx.beginPath();
+  ctx.moveTo(72 + hop, -17);
+  ctx.lineTo(98 + hop, 0);
+  ctx.lineTo(72 + hop, 17);
+  ctx.lineTo(80 + hop, 0);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.fillStyle = MARIGOLD;
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A streak behind each moving arrow. */
+function drawTrail(s, p) {
+  if (calm.matches) return;
+  s.trails ??= {};
+  const trail = (s.trails[p.id] ??= []);
+  const point = trail.length < 14 ? [0, 0] : trail.shift(); // reuse the oldest
+  point[0] = p.x + 11;
+  point[1] = p.y + 20;
+  trail.push(point);
+  ctx.strokeStyle = p.boostMs > 0 ? MARIGOLD : s.people[p.id].colour;
+  for (let i = 1; i < trail.length; i++) {
+    ctx.globalAlpha = (i / trail.length) * 0.35;
+    ctx.lineWidth = (i / trail.length) * 17;
+    ctx.beginPath();
+    ctx.moveTo(trail[i - 1][0], trail[i - 1][1]);
+    ctx.lineTo(trail[i][0], trail[i][1]);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Rings the player's own arrow while they find it. */
+function drawSpotlight(s, me, now) {
+  const r = calm.matches ? 80 : 80 + 10 * Math.sin(now / 130);
+  ctx.beginPath();
+  ctx.arc(me.x + 12, me.y + 20, r, 0, Math.PI * 2);
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = s.people[s.me].colour;
+  ctx.stroke();
+  tag('This is you', clamp(me.x + 12, 100, W - 100), me.y - 78 > 20 ? me.y - 78 : me.y + 130, s.people[s.me].colour);
+}
+
+/** Pulses around an X that would delete a rival. */
+function drawTarget(x, now) {
+  const r = calm.matches ? 30 : 28 + 7 * Math.sin(now / 90);
+  ctx.beginPath();
+  ctx.arc(x.x, x.y, r, 0, Math.PI * 2);
+  ctx.lineWidth = 11;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = MARIGOLD;
+  ctx.stroke();
+}
+
+const ARROW = [[0, 0], [0, 45], [11, 36], [18, 53], [27, 49], [19, 32], [34, 32]]; // tip at 0, 0
+
+/** A small centred label. */
+function tag(label, x, y, fill, size = 20) {
+  ctx.font = `bold ${size}px ${BODY}`;
+  const w = ctx.measureText(label).width + size;
+  box(ctx, x - w / 2, y - size * 0.8, w, size * 1.6, fill, 6);
+  text(ctx, label, x, y + size * 0.36, ctx.font, '#ffffff', 'center');
+}
+
 function drawArrow(s, p, now) {
   const { name, colour } = s.people[p.id];
-  const shake = p.trapped && !calm.matches ? Math.sin(now / 18) * 3 : 0;
+  const wobble = p.trapped && !calm.matches ? Math.sin(now / 18) * 3 : 0;
   ctx.save();
-  ctx.translate(p.x + shake, p.y);
-  ctx.beginPath();
-  for (const [x, y] of [[0, 0], [0, 38], [9, 30], [15, 44], [22, 41], [16, 27], [28, 27]]) ctx.lineTo(x, y);
-  ctx.closePath();
+  ctx.translate(p.x + wobble, p.y);
+  const outline = (dx, dy) => {
+    ctx.beginPath();
+    for (const [x, y] of ARROW) ctx.lineTo(x + dx, y + dy);
+    ctx.closePath();
+  };
+  outline(5, 8);
+  ctx.fillStyle = 'rgb(0 0 0 / 0.28)';
+  ctx.fill();
+  outline(0, 0);
   ctx.lineJoin = 'round';
   ctx.lineWidth = 8;
   ctx.strokeStyle = INK;
@@ -498,11 +1196,127 @@ function drawArrow(s, p, now) {
   const label = p.id === s.me ? `${name} (you)` : name;
   ctx.font = `bold 15px ${BODY}`;
   const w = ctx.measureText(label).width + 14;
-  const x = clamp(26, -p.x, W - p.x - w); // keep the label on screen
-  const y = p.y > H - 80 ? -28 : 44;
+  const x = clamp(30, -p.x, W - p.x - w); // keep the label on screen
+  const y = p.y > H - 84 ? -28 : 50;
   box(ctx, x, y, w, 24, colour, 5);
   text(ctx, label, x + 7, y + 17, ctx.font, '#ffffff');
   if (p.weapon) drawIcon(p.weapon, x + w + 16, y + 12, 0.6);
+  if (isLeader(s, p.id)) drawCrown(12, -10);
+  if (p.shield) ring(12, 24, 40, '#3aa7ff', 4);
+  if (p.slowMs > 0) drawSpinner(12, 24, 34, 6, now);
+  ctx.restore();
+}
+
+function ring(x, y, r, colour, width, from = 0, to = Math.PI * 2) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, from, to);
+  ctx.lineWidth = width;
+  ctx.strokeStyle = colour;
+  ctx.stroke();
+}
+
+/** The circle that says "loading". */
+function drawSpinner(x, y, r, width, now) {
+  ctx.lineCap = 'round';
+  const turn = calm.matches ? 0 : now / 160;
+  ring(x, y, r, 'rgb(20 26 35 / 0.25)', width);
+  ring(x, y, r, '#7a35e0', width, turn, turn + 1.8);
+}
+
+function drawCrown(x, y) {
+  ctx.beginPath();
+  for (const [dx, dy] of [[-15, 0], [-17, -18], [-8, -9], [0, -22], [8, -9], [17, -18], [15, 0]]) ctx.lineTo(x + dx, y + dy);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.fillStyle = MARIGOLD;
+  ctx.fill();
+}
+
+/** Someone who is out: a see-through arrow with a wavy tail. */
+function drawGhost(s, p) {
+  const { name, colour } = s.people[p.id];
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.translate(p.x, p.y);
+  ctx.beginPath();
+  for (const [x, y] of [[0, 0], [0, 50], [8, 42], [16, 52], [24, 42], [33, 50], [36, 32]]) ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = colour;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.fillRect(8, 20, 5, 8);
+  ctx.fillRect(18, 22, 5, 8);
+  tag(p.id === s.me ? 'You (ghost)' : `${name} (ghost)`, clamp(18, 70 - p.x, W - 70 - p.x), p.y > H - 84 ? -18 : 68, colour, 14);
+  ctx.restore();
+}
+
+/** What a ghost can click to vote for. */
+function drawVotes(view) {
+  for (const id of voteChoices(view)) {
+    const r = CONFIG.sections[id];
+    const n = view.votes[id] ?? 0;
+    ctx.setLineDash([18, 12]);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = n ? ALARM : 'rgb(20 26 35 / 0.45)';
+    ctx.strokeRect(r.x + 8, r.y + 8, r.w - 16, r.h - 16);
+    ctx.setLineDash([]);
+    const label = n ? `${n} ${n === 1 ? 'vote' : 'votes'} to delete this next` : 'Click to delete this next';
+    tag(label, r.x + r.w / 2, r.y + r.h / 2, n ? ALARM : INK, 24);
+  }
+}
+
+function drawSofas(ground, time) {
+  ctx.save();
+  ctx.beginPath();
+  for (const r of ground) ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  for (const { x, y, w, h, speed } of sofas(time)) {
+    box(ctx, x + 6, y + 10, w, h, 'rgb(0 0 0 / 0.22)', 24);
+    box(ctx, x, y, w, h, '#c9412f', 24);
+    box(ctx, x + 22, y + 22, w / 2 - 25, h - 34, '#f27a63', 14);
+    box(ctx, x + w / 2 + 3, y + 22, w / 2 - 25, h - 34, '#f27a63', 14);
+    text(ctx, speed > 0 ? '»' : '«', x + w / 2, y + 68, `800 54px ${HEAD}`, '#ffffff', 'center');
+  }
+  ctx.restore();
+}
+
+/** Where the cat is about to hit: the shadow tightens as the paw comes down. */
+function drawPawShadow(paw, t) {
+  const { warnMs, radius } = CONFIG.cat;
+  const k = clamp(1 - (paw.ms - t * CONFIG.stepMs) / warnMs, 0, 1);
+  ctx.globalAlpha = 0.15 + 0.25 * k;
+  ctx.beginPath();
+  ctx.arc(paw.x, paw.y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = INK;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([14, 10]);
+  ring(paw.x, paw.y, radius, ALARM, 5);
+  ctx.setLineDash([]);
+  drawPaw(paw.x, paw.y - (calm.matches ? 0 : 260 * (1 - k)), 0.25 + 0.45 * k);
+}
+
+function drawPaw(x, y, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+  box(ctx, -62, -330, 124, 330, '#f0933e', 60);
+  const oval = (dx, dy, rx, ry, colour) => {
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = colour;
+    ctx.fill();
+  };
+  oval(0, 0, 88, 74, '#f7a24f');
+  oval(0, 22, 36, 28, '#e0647a');
+  for (const [dx, dy] of [[-52, -14], [-19, -36], [19, -36], [52, -14]]) oval(dx, dy, 15, 18, '#e0647a');
   ctx.restore();
 }
 
@@ -515,6 +1329,34 @@ function drawIcon(type, x, y, size) {
     box(ctx, -18, -13, 36, 26, '#ffffff', 3);
     box(ctx, -18, -13, 36, 9, '#2457d6', 3);
     box(ctx, 9, -12, 8, 7, ALARM, 2);
+  } else if (type === 'spinner') {
+    ctx.lineCap = 'round';
+    ring(0, 0, 14, '#ffffff', 11);
+    ring(0, 0, 14, '#c9b6ee', 6);
+    ring(0, 0, 14, '#7a35e0', 6, -1.6, 1);
+  } else if (type === 'blocker') {
+    ctx.beginPath();
+    for (const [dx, dy] of [[0, -20], [17, -13], [15, 7], [0, 20], [-15, 7], [-17, -13]]) ctx.lineTo(dx, dy);
+    ctx.closePath();
+    ctx.fillStyle = '#1779d1';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    text(ctx, 'AD', 0, 5, `800 14px ${BODY}`, '#ffffff', 'center');
+    ctx.beginPath();
+    ctx.moveTo(-11, 9); ctx.lineTo(11, -10);
+    ctx.stroke();
+  } else if (type === 'boost') {
+    ctx.beginPath();
+    for (const [dx, dy] of [[5, -20], [-13, 3], [-2, 3], [-6, 20], [13, -4], [2, -4]]) ctx.lineTo(dx, dy);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = MARIGOLD;
+    ctx.fill();
   } else {
     box(ctx, -9, -20, 18, 40, INK, 5);
     box(ctx, -7, -18, 14, 36, '#dfe5ea', 4);
@@ -539,6 +1381,7 @@ function drawPickup(k, now) {
   ctx.strokeStyle = INK;
   ctx.stroke();
   drawIcon(k.type, k.x, k.y + bob, 1);
+  tag(WEAPONS[k.type], k.x, k.y > H - 60 ? k.y - 46 : k.y + 47, INK, 14);
 }
 
 const WINDOW_TEXT = [
@@ -548,6 +1391,19 @@ const WINDOW_TEXT = [
   ['Cookie notice', 'We value your privacy at £3.20'],
   ['System warning', 'Your mouse may be a real mouse'],
 ];
+
+/** A window drops in with a bounce the first moment it is seen. */
+function drawLanding(s, w, me, now) {
+  s.landed ??= {};
+  const age = now - (s.landed[w.id] ??= now);
+  const big = calm.matches ? 1 : 1 + 0.22 * (1 - clamp(age / 140, 0, 1)) - 0.05 * Math.sin(clamp((age - 140) / 120, 0, 1) * Math.PI);
+  ctx.save();
+  ctx.translate(w.x + w.w / 2, w.y + w.h / 2);
+  ctx.scale(big, big);
+  ctx.translate(-w.x - w.w / 2, -w.y - w.h / 2);
+  drawWindow(s, w, me);
+  ctx.restore();
+}
 
 function drawWindow(s, w, me) {
   const [title, message] = WINDOW_TEXT[w.id % WINDOW_TEXT.length];
@@ -606,6 +1462,15 @@ function drawAim(me) {
     const x = clamp(me.x + (mouse.x - me.x) * k - w / 2, 0, W - w);
     const y = clamp(me.y + (mouse.y - me.y) * k - h / 2, 0, H - h);
     ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([6, 12]);
+    ctx.beginPath();
+    ctx.arc(me.x, me.y, range, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (me.weapon === 'spinner') {
+    ctx.setLineDash([6, 12]);
+    ring(me.x, me.y, CONFIG.spinner.range, 'rgb(122 53 224 / 0.7)', 4);
+    ctx.setLineDash([]);
   } else {
     const dir = mouse.y < me.y ? -1 : 1;
     ctx.fillStyle = MARIGOLD;
@@ -622,20 +1487,91 @@ function drawAim(me) {
 
 // ----------------------------------------------------------------- effects
 
-const LASTS = { land: 350, close: 300, out: 900, scroll: 450, remove: 800, pickup: 400 };
+const LASTS = { land: 350, close: 300, out: 900, scroll: 450, remove: 2000, pickup: 400, tap: 260, confetti: 9000, slow: 500, block: 500, closeCall: 700, swat: 450 };
 
 function addEffect(s, e, now) {
   effects.push({ ...e, start: now, colour: s.people[e.id]?.colour, name: s.people[e.id]?.name });
+}
+
+function effect(type, e, t) {
+  ctx.save();
+  EFFECTS[type]?.(e, t);
+  ctx.restore();
 }
 
 function drawEffects(now, underPlayers) {
   effects = effects.filter((e) => now - e.start < LASTS[e.type]);
   for (const e of effects) {
     if ((e.type === 'remove') !== underPlayers) continue;
-    ctx.save();
-    EFFECTS[e.type]?.(e, clamp((now - e.start) / LASTS[e.type], 0, 1));
-    ctx.restore();
+    effect(e.type, e, clamp((now - e.start) / LASTS[e.type], 0, 1));
   }
+}
+
+/** Cuts a section into uneven triangles, each falling a little later away from the storm side. */
+function shardsOf(e) {
+  if (e.shards) return e.shards;
+  const cols = Math.max(2, Math.round(e.w / 120));
+  const rows = Math.max(2, Math.round(e.h / 100));
+  const corner = (c, r) => {
+    const n = c * 31 + r * 17;
+    const loose = (at, max) => (at === 0 || at === max ? 0 : 0.7);
+    return [
+      e.x + ((c + (noise(n) - 0.5) * loose(c, cols)) / cols) * e.w,
+      e.y + ((r + (noise(n + 7) - 0.5) * loose(r, rows)) / rows) * e.h,
+    ];
+  };
+  e.shards = [];
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      const [a, b, d, f] = [corner(c, r), corner(c + 1, r), corner(c + 1, r + 1), corner(c, r + 1)];
+      const flip = noise(c * 5 + r * 3) < 0.5;
+      for (const points of flip ? [[a, b, d], [a, d, f]] : [[a, b, f], [b, d, f]]) {
+        const n = e.shards.length;
+        const x = (points[0][0] + points[1][0] + points[2][0]) / 3;
+        const y = (points[0][1] + points[1][1] + points[2][1]) / 3;
+        const depth = e.section === 'sidebar' ? (e.x + e.w - x) / e.w : (e.y + e.h - y) / e.h;
+        const xs = points.map((q) => q[0]);
+        const ys = points.map((q) => q[1]);
+        e.shards.push({
+          x,
+          y,
+          points: points.map(([px, py]) => [px - x, py - y]),
+          piece: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) },
+          delay: depth * 0.32 + noise(n + 200) * 0.16,
+          spin: (noise(n + 300) - 0.5) * 2.6,
+          drift: (noise(n + 400) - 0.5) * 130,
+        });
+      }
+    }
+  }
+  return e.shards;
+}
+
+function drawShard(shard, t) {
+  const k = clamp((t - shard.delay) / 0.52, 0, 1);
+  if (k === 1) return;
+  const fall = k * k;
+  const outline = (lift) => {
+    ctx.beginPath();
+    for (const [x, y] of shard.points) ctx.lineTo(x, y + lift);
+    ctx.closePath();
+  };
+  ctx.save();
+  ctx.globalAlpha = 1 - fall * fall;
+  ctx.translate(shard.x + shard.drift * fall, shard.y + 130 * fall);
+  ctx.rotate(shard.spin * fall);
+  ctx.scale(1 - 0.72 * fall, 1 - 0.72 * fall);
+  outline(14); // the broken side of the slab
+  ctx.fillStyle = '#4a5568';
+  ctx.fill();
+  outline(0);
+  ctx.save();
+  ctx.clip();
+  drawPiece(shard.piece, -shard.x, -shard.y);
+  ctx.restore();
+  ctx.fillStyle = `rgb(20 8 50 / ${0.75 * k})`; // darker as it sinks
+  ctx.fill();
+  ctx.restore();
 }
 
 const EFFECTS = {
@@ -687,13 +1623,63 @@ const EFFECTS = {
       ctx.fill();
     }
   },
-  remove(e, t) { // the section drops away in strips
-    const strips = 8;
+  remove(e, t) { // the ground shatters and the pieces sink into the storm
+    if (calm.matches) {
+      ctx.globalAlpha = 1 - t;
+      drawPiece(e);
+      ctx.globalAlpha = 1;
+    } else {
+      for (const shard of shardsOf(e)) drawShard(shard, t);
+      for (let i = 0; i < 26; i++) { // dust thrown up along the break
+        const k = clamp((t - noise(i) * 0.35) / 0.65, 0, 1);
+        if (k === 0 || k === 1) continue;
+        const x = e.x + noise(i + 30) * e.w;
+        const y = e.y + noise(i + 60) * e.h - 70 * k;
+        puff(SMOKE, x, y, 90 + 260 * k, 0.4 * Math.sin(k * Math.PI));
+      }
+      ctx.globalAlpha = clamp(1 - t * 5, 0, 1); // the crack of the break itself
+      box(ctx, e.x, e.y, e.w, e.h, '#ffffff');
+      ctx.globalAlpha = 1;
+    }
+    if (e.section === 'header') drawPiece(CONFIG.searchBar); // it stays
+  },
+  slow(e, t) {
     ctx.globalAlpha = 1 - t;
-    for (let i = 0; i < strips; i++) {
-      const h = e.h / strips;
-      const slide = calm.matches ? 0 : (i % 2 ? 1 : -1) * 220 * t * t;
-      drawPiece({ x: e.x, y: e.y + i * h, w: e.w, h }, slide, calm.matches ? 0 : 90 * t * t);
+    ring(e.x, e.y, CONFIG.spinner.range * (calm.matches ? 1 : Math.sqrt(t)), '#7a35e0', 12);
+  },
+  block(e, t) {
+    ctx.globalAlpha = 1 - t;
+    ring(e.x + 12, e.y + 24, 40 + 50 * t, '#3aa7ff', 9);
+    tag('Blocked!', clamp(e.x, 70, W - 70), Math.max(24, e.y - 24 - 26 * t), '#1779d1');
+  },
+  closeCall(e, t) {
+    ctx.globalAlpha = 1 - t;
+    tag(`${e.name}: close call!`, clamp(e.x, 130, W - 130), Math.max(24, e.y - 24 - 34 * t), INK);
+  },
+  swat(e, t) {
+    drawPaw(e.x, e.y - (calm.matches ? 0 : 420 * Math.max(0, t - 0.45)), 1 - t * t);
+    ctx.globalAlpha = 1 - t;
+    ring(e.x, e.y, CONFIG.cat.radius * (0.8 + 0.6 * t), '#ffffff', 10);
+  },
+  tap(e, t) {
+    ctx.globalAlpha = 1 - t;
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = e.colour;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, 8 + 26 * t, 0, Math.PI * 2);
+    ctx.stroke();
+  },
+  confetti(e, t) {
+    if (calm.matches) return;
+    for (let i = 0; i < 140; i++) {
+      const n = (i * 0.618) % 1;
+      const y = -60 - ((i * 37) % 700) + t * 4200 * (0.6 + n * 0.5);
+      if (y > H) continue;
+      ctx.save();
+      ctx.translate(((i * 173) % W) + 50 * Math.sin(t * 22 + i), y);
+      ctx.rotate(t * 30 * (n - 0.5) + i);
+      box(ctx, -8, -5, 16, 10, i % 3 ? COLOURS[i % COLOURS.length] : MARIGOLD, 1);
+      ctx.restore();
     }
   },
   pickup(e, t) {
@@ -706,6 +1692,163 @@ const EFFECTS = {
   },
 };
 
-addEventListener('resize', resize);
-resize();
+// ------------------------------------------------------------ how-to scenes
+
+// Each scene is 300 x 210 world px, loops, and is drawn with the game's own art.
+const SCENE = { w: 300, h: 210, ms: 3600 };
+const CAST = {
+  me: null,
+  people: { you: { name: 'You', colour: COLOURS[0] }, rival: { name: 'Rival', colour: COLOURS[1] } },
+};
+/** How far t is between two moments, eased, from 0 to 1. */
+const during = (t, from, to) => {
+  const k = clamp((t - from) / (to - from), 0, 1);
+  return k * k * (3 - 2 * k);
+};
+
+function pointer(x, y, pressed = false) {
+  if (pressed) {
+    ctx.beginPath();
+    ctx.arc(x, y, 17, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = COLOURS[0];
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(x, y, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = COLOURS[0];
+  ctx.stroke();
+}
+
+const SCENES = {
+  still: { grab: 0.35, trap: 0.75, close: 0.5, red: 0.45, scroll: 0.5 }, // for reduced motion
+  grab(t, now) {
+    const k = during(t, 0.1, 0.55);
+    const me = { id: 'you', x: mix(20, 150, k), y: mix(140, 78, k), weapon: t > 0.55 ? 'popup' : null };
+    if (t <= 0.55) drawPickup({ id: 0, type: 'popup', x: 155, y: 80 }, now);
+    else if (t < 0.72) effect('pickup', { x: 155, y: 80, colour: COLOURS[0] }, (t - 0.55) / 0.17);
+    drawArrow(CAST, me, now);
+    pointer(mix(50, 155, during(t, 0.05, 0.35)), mix(130, 80, during(t, 0.05, 0.35)));
+  },
+  trap(t, now) {
+    const w = { id: 1, owner: 'you', x: 72, y: 24, w: 220, h: 160 };
+    const landed = t > 0.5;
+    if (landed) drawWindow(CAST, { ...w, landed, ms: 2000 * (1 - during(t, 0.5, 1.4)) }, null);
+    drawArrow(CAST, { id: 'rival', x: landed ? 170 : 150 + 20 * during(t, 0, 0.5), y: 96, trapped: landed }, now);
+    drawArrow(CAST, { id: 'you', x: 14, y: 130, weapon: t < 0.3 ? 'popup' : null }, now);
+    if (t > 0.3 && !landed) drawOutline(CAST, { ...w, landed });
+    if (landed && t < 0.6) effect('land', { ...w, trapped: ['rival'] }, (t - 0.5) / 0.1);
+    pointer(182, 104, t > 0.28 && t < 0.4);
+  },
+  close(t, now) {
+    const w = { id: 1, owner: 'you', x: 8, y: 34, w: 220, h: 160, landed: true, ms: 2000 * (1 - 0.8 * t) };
+    const x = closeButton(w);
+    const k = during(t, 0.05, 0.45);
+    const me = { id: 'you', x: mix(230, x.x + 6, k), y: mix(120, 78, k) };
+    if (t < 0.6) {
+      drawWindow(CAST, w, me);
+      drawTarget(x, now);
+      drawArrow(CAST, { id: 'rival', x: 80, y: 110, trapped: true }, now);
+    } else if (t < 0.95) {
+      effect('close', w, clamp((t - 0.6) / 0.12, 0, 1));
+      effect('out', { x: 80, y: 110, colour: COLOURS[1], name: 'Rival' }, (t - 0.6) / 0.35);
+    }
+    drawArrow(CAST, me, now);
+    pointer(x.x, x.y, t > 0.54 && t < 0.66);
+  },
+  red(t, now) {
+    const gone = t > 0.62;
+    if (gone) box(ctx, 150, 0, 150, 210, '#10151d');
+    else {
+      ctx.globalAlpha = 0.6 + 0.2 * Math.sin(now / 90);
+      box(ctx, 150, 0, 150, 210, ALARM);
+      ctx.globalAlpha = 1;
+      text(ctx, String(3 - Math.floor(t / 0.21)), 225, 60, `800 48px ${HEAD}`, '#ffffff', 'center');
+    }
+    drawArrow(CAST, { id: 'you', x: mix(170, 24, during(t, 0.12, 0.5)), y: 60 }, now);
+    if (!gone) drawArrow(CAST, { id: 'rival', x: 190, y: 120 }, now);
+    else if (t < 0.95) effect('out', { x: 190, y: 120, colour: COLOURS[1], name: 'Rival' }, (t - 0.62) / 0.33);
+  },
+  scroll(t, now) {
+    box(ctx, 0, 0, 300, 46, '#10151d');
+    const y = 132 - 110 * during(t, 0.35, 0.75);
+    if (y > 44) drawArrow(CAST, { id: 'rival', x: 180, y }, now);
+    else if (t < 0.98) effect('out', { x: 150, y: 76, colour: COLOURS[1], name: 'Rival' }, clamp((t - 0.62) / 0.36, 0, 1));
+    drawArrow(CAST, { id: 'you', x: 30, y: 130, weapon: t < 0.35 ? 'scrollbar' : null }, now);
+    pointer(46, 84, t > 0.33 && t < 0.46);
+  },
+};
+
+/** Hands back the pixels of the how-to scenes. Drawing them again sizes them again. */
+function freeScenes() {
+  for (const el of document.querySelectorAll('[data-scene]')) Object.assign(el, { width: 0, height: 0 });
+  idleAt = 0;
+}
+
+function drawScenes(now) {
+  for (const el of document.querySelectorAll('[data-scene]')) {
+    const wide = Math.round(el.clientWidth * Math.min(devicePixelRatio || 1, 1.5));
+    const high = Math.round((wide * SCENE.h) / SCENE.w);
+    if (el.width !== wide) Object.assign(el, { width: wide, height: high });
+    const name = el.dataset.scene;
+    const t = calm.matches ? SCENES.still[name] : (now % SCENE.ms) / SCENE.ms;
+    const g = el.getContext('2d');
+    g.setTransform(wide / SCENE.w, 0, 0, wide / SCENE.w, 0, 0);
+    g.globalAlpha = 1;
+    drawOn(g, () => {
+      box(ctx, 0, 0, SCENE.w, SCENE.h, SURFACE);
+      SCENES[name](t, now);
+      ctx.globalAlpha = 1;
+    });
+  }
+}
+
+// The start screen's guide: tabs, weapon icons and the list of websites.
+const tabs = [...document.querySelectorAll('[data-tab]')];
+for (const tab of tabs) {
+  tab.addEventListener('click', () => {
+    for (const t of tabs) t.setAttribute('aria-pressed', String(t === tab));
+    for (const panel of document.querySelectorAll('[data-panel]')) {
+      panel.classList.toggle('off', panel.dataset.panel !== tab.dataset.tab);
+    }
+  });
+}
+for (const el of document.querySelectorAll('[data-icon]')) {
+  drawOn(el.getContext('2d'), () => drawIcon(el.dataset.icon, 34, 30, 1.35));
+}
+$('twists').replaceChildren(...SITES.map(({ name, twist }) => {
+  const [head, ...rest] = twist.text.split(': ');
+  const li = document.createElement('li');
+  const title = document.createElement('h3');
+  const about = document.createElement('p');
+  title.textContent = `${name.join(' ')}: ${head.toLowerCase()}`;
+  about.textContent = rest.join(': ').replace(/^./, (c) => c.toUpperCase());
+  li.append(title, about);
+  return li;
+}));
+
+function showSound() {
+  $('sound').textContent = isMuted() ? 'Sound off' : 'Sound on';
+  $('sound').setAttribute('aria-pressed', String(!isMuted()));
+}
+$('sound').addEventListener('click', () => {
+  setMuted(!isMuted());
+  showSound();
+  sound('pickup');
+});
+showSound();
+
+let resizing = 0;
+addEventListener('resize', () => { // the picture stretches while dragging, and is redone after
+  const wanted = fitStage();
+  clearTimeout(resizing);
+  resizing = setTimeout(sharpen, 150, wanted);
+});
+sharpen(fitStage());
+goHome();
+const seat = linkedRoom() && sessionStorage.getItem(seatKey(linkedRoom()));
+if (seat) enterRoom({ t: 'rejoin', room: linkedRoom(), token: seat }); // the page was reloaded
 requestAnimationFrame(loop);

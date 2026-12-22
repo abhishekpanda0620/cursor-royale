@@ -7,14 +7,14 @@
 <link rel="icon" href="data:,">
 <style>
   :root {
-    --ink: #1d2733;
-    --muted: #55636f;
-    --pine: #12544b;
+    --ink: #141a23;
+    --muted: #5a6675;
+    --pine: #0b6b5c;
     --marigold: #f4b731;
     --alarm: #d92d3a;
-    --void: #2a303b;
-    --slab: Rockwell, "Roboto Slab", "Bitstream Charter", "DejaVu Serif", Georgia, serif;
-    --body: Verdana, "DejaVu Sans", Geneva, sans-serif;
+    --void: #10151d;
+    --head: "Inter Display", Inter, "Segoe UI Variable Display", "SF Pro Display", "Segoe UI", Ubuntu, "Helvetica Neue", Roboto, system-ui, sans-serif;
+    --body: Inter, "Segoe UI", Ubuntu, "Helvetica Neue", Roboto, system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -24,7 +24,7 @@
     overflow: hidden;
     background: var(--void);
     color: var(--ink);
-    font: 14px/1.5 var(--body);
+    font: 15px/1.5 var(--body);
   }
   [hidden] { display: none !important; }
 
@@ -35,7 +35,7 @@
     gap: 12px;
     height: 52px;
     padding: 0 14px;
-    background: #dfe5ea;
+    background: #e9edf2;
     white-space: nowrap;
   }
   .chip {
@@ -44,7 +44,7 @@
     gap: 8px;
     height: 34px;
     padding: 0 12px;
-    border-radius: 8px;
+    border-radius: 17px;
     background: #fff;
   }
   .chip b { font-variant-numeric: tabular-nums; }
@@ -70,63 +70,194 @@
   #address.warn { background: #ffe3e4; }
   #address.warn #loading { background: var(--alarm); }
 
+  /* Styled like a browser's own notification strip: what to do right now. */
+  #countdown { font: 800 21px/1 var(--head); }
+  #hint {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    padding: 0 14px;
+    background: #fff6dc;
+    font-size: 18px;
+    text-align: center;
+  }
+  #hint.act { background: var(--marigold); font-weight: bold; }
+  #hint.danger { background: var(--alarm); color: #fff; font-weight: bold; }
+
+  #weapon canvas { width: 34px; height: 30px; }
+  #roster { display: flex; gap: 5px; }
+  #roster span { width: 13px; height: 18px; border-radius: 3px; }
+  #roster .out { background: #cfd6dc !important; }
+  #roster .me { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+  /* The room a wide window leaves beside the arena. */
+  .side {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    padding: 16px 12px;
+    overflow: hidden;
+    background: #151c28;
+    color: #e8edf4;
+  }
+  #sidePage { left: auto; right: 0; }
+  .side h2 { margin-bottom: 12px; font-size: 19px; }
+  .side li {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 7px;
+    padding: 7px 10px;
+    border-left: 5px solid var(--who, #3a4659);
+    border-radius: 8px;
+    background: #202a3a;
+    line-height: 1.3;
+  }
+  .side li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side li span:first-child { font-weight: bold; }
+  .side li span:last-child { color: #a9b6c8; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .side li.mine { background: #33415a; }
+  .side li.stuck { background: var(--alarm); }
+  .side li.stuck span:last-child { color: #fff; }
+  .side li.gone { opacity: 0.45; }
+  .side li.gone span:first-child { text-decoration: line-through; }
+  #sectionList li { flex-direction: row; justify-content: space-between; align-items: baseline; }
+  #sectionList .mine { --who: var(--marigold); }
+  #map { display: block; width: 100%; margin-bottom: 14px; }
+  .roomy #roster, .roomy #feed { display: none; }
+
+  /* Who knocked out whom. */
+  #feed {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    display: grid;
+    gap: 5px;
+    justify-items: start;
+    pointer-events: none;
+  }
+  #feed li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px;
+    border-radius: 12px;
+    background: rgb(20 26 34 / 0.85);
+    color: #fff;
+    font-size: 13px;
+  }
+  #feed li span[style] { padding: 1px 7px; border-radius: 4px; font-weight: bold; }
+
   #stage { position: relative; flex: 1; min-height: 0; }
-  canvas { position: absolute; inset: 0; margin: auto; cursor: none; touch-action: none; }
+  #canvas { position: absolute; cursor: none; touch-action: none; }
 
   /* Screens are pop-up windows, like everything else that ruins your day here. */
   .screen {
     position: absolute;
     inset: 0;
     display: grid;
-    place-items: center;
+    place-items: safe center;
     padding: 12px;
     overflow: auto;
-    background: rgb(29 39 51 / 0.45);
+    background: rgb(29 39 51 / 0.35);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .screen:not([hidden]) .window { animation: land 260ms ease-out; }
+    @keyframes land {
+      from { transform: scale(1.12); opacity: 0; }
+      60% { transform: scale(0.98); opacity: 1; }
+    }
   }
   .window {
     width: min(540px, 100%);
-    border-radius: 8px;
+    border-radius: 20px;
     background: #fff;
     box-shadow: 0 18px 50px rgb(0 0 0 / 0.4);
     overflow: hidden;
   }
   .titlebar {
-    padding: 9px 14px;
+    padding: 11px 26px;
     background: var(--pine);
     color: #fff;
     font-size: 13px;
   }
   .content { padding: 20px 26px 24px; }
-  h1, h2 { margin: 0 0 6px; font-family: var(--slab); line-height: 1.1; }
+  .window.wide { width: min(1000px, 100%); }
+  .split { display: grid; grid-template-columns: 310px 1fr; }
+  .pitch { padding: 24px 26px; background: linear-gradient(160deg, #108873, #084c42); color: #fff; }
+  .pitch h1 { font-size: 60px; line-height: 0.98; }
+  .pitch p { font-size: 15px; }
+  .pitch .goal { margin-bottom: 18px; font-size: 18px; }
+  #roomHelp { margin: 12px 0 0; }
+  .pitch button { width: 100%; }
+  .pitch .notice { padding: 10px 12px; border-radius: 12px; background: #fff6dc; color: var(--ink); }
+  .pitch :focus-visible { outline-color: #fff; }
+  .guide { padding: 22px 26px 24px; }
+  .guide h2 { margin-bottom: 12px; font-size: 24px; }
+  .guide h3 { margin: 0 0 2px; font-size: 16px; }
+  .guide p { margin: 0; font-size: 14px; line-height: 1.4; }
+  .guide canvas { display: block; border-radius: 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .tabs button { padding: 8px 14px; background: #eef1f5; box-shadow: none; font-size: 14px; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .panels { display: grid; } /* stacked, so the window keeps its size */
+  .panels > * { grid-area: 1 / 1; }
+  .panels > .off { visibility: hidden; }
+  .facts { display: grid; gap: 14px; align-content: start; }
+  .facts li { display: grid; grid-template-columns: 56px 1fr; gap: 16px; align-items: center; }
+  .facts canvas { width: 51px; height: 45px; padding: 0; border-radius: 0; }
+  .twists { display: grid; gap: 14px; align-content: start; }
+  .twists li { padding-left: 14px; border-left: 4px solid var(--marigold); }
+  [data-panel="websites"] > p { margin-bottom: 14px; }
+  #record { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid rgb(255 255 255 / 0.25); }
+  #award { color: var(--pine); font: 800 20px/1.3 var(--head); }
+  #series { font-weight: bold; }
+  #series:empty { display: none; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
+  .steps canvas { width: 100%; aspect-ratio: 10 / 7; margin-bottom: 8px; }
+  .steps b { color: var(--pine); }
+  .also { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .also li { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: start; }
+  .also canvas { width: 130px; aspect-ratio: 10 / 7; }
+  @media (max-width: 860px) {
+    .split { grid-template-columns: 1fr; }
+    .also { grid-template-columns: 1fr; }
+  }
+  h1, h2 { margin: 0 0 6px; font-family: var(--head); font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; }
   h1 { font-size: 42px; }
-  h2 { font-size: 30px; }
+  h2 { font-size: 32px; }
   p { margin: 0 0 14px; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 18px; }
-  dt { font-weight: bold; }
-  dd { margin: 0; }
   label { display: block; margin-bottom: 4px; font-weight: bold; }
   input {
     width: 100%;
     padding: 9px 12px;
     border: 2px solid #b8c3cc;
-    border-radius: 6px;
+    border-radius: 12px;
     color: var(--ink);
     font: inherit;
   }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .copy { display: flex; gap: 10px; margin-bottom: 14px; }
+  .copy button { flex: none; }
+  .notice { margin: 14px 0 0; color: var(--muted); }
+  .notice:empty { display: none; }
   button {
     padding: 10px 18px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 12px;
     background: #dfe5ea;
+    box-shadow: 0 4px 0 #a9b5bf;
     color: var(--ink);
-    font: bold 14px var(--body);
+    font: bold 15px var(--body);
     cursor: pointer;
   }
-  button.primary { background: var(--marigold); }
-  button:hover { filter: brightness(0.94); }
+  button.primary { background: var(--marigold); box-shadow: 0 4px 0 #b57c07; }
+  button.primary:not(#hud *) { padding: 13px 20px; font-size: 17px; }
+  button:hover { filter: brightness(1.06); }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #a9b5bf; }
   button:disabled { opacity: 0.5; cursor: default; }
-  #hud button { padding: 7px 14px; }
+  #hud button { padding: 6px 14px; }
   :focus-visible { outline: 3px solid #2457d6; outline-offset: 2px; }
   ol, ul { margin: 0; padding: 0; list-style: none; }
   .people li {
@@ -138,55 +269,164 @@
   }
   .people .swatch { width: 14px; height: 14px; border-radius: 3px; }
   .people .who { font-weight: bold; }
+  .people .mine { margin: 0 -10px; padding: 6px 10px; border-radius: 12px; background: #fff1cc; }
+  .people .empty { color: var(--muted); }
+  .people .empty .who { font-weight: normal; }
+  .tip { padding: 10px 14px; border-radius: 12px; background: #eef6f4; }
+  .tip:empty { display: none; }
   .people .note { margin-left: auto; color: var(--muted); font-size: 13px; }
 </style>
 </head>
 <body>
   <header id="hud">
-    <div class="chip" id="weapon" hidden></div>
+    <div class="chip" id="weapon" hidden>
+      <canvas id="weaponIcon" width="68" height="60" aria-hidden="true"></canvas>
+      <span id="weaponName"></span>
+    </div>
     <div class="chip" id="address">
-      <span id="next">scrollfordgazette.example</span>
+      <span id="next"></span>
       <b id="countdown"></b>
       <div id="loading"></div>
     </div>
-    <div class="chip" id="left" hidden></div>
+    <div class="chip" id="left" hidden><div id="roster" aria-hidden="true"></div><span id="leftText"></span></div>
     <button id="quit" hidden>Play again</button>
+    <button id="exit" hidden>Back to start</button>
+    <button id="sound" aria-pressed="true">Sound on</button>
   </header>
+  <div id="hint" role="status">Pick a name and start. You need a mouse and about two minutes.</div>
 
   <main id="stage">
     <canvas id="canvas" aria-label="Game arena: a news page seen from above"></canvas>
+    <aside class="side" id="sidePlayers" aria-label="Players" hidden>
+      <h2>Players</h2>
+      <ul id="playerList"></ul>
+    </aside>
+    <aside class="side" id="sidePage" aria-label="What is deleted next" hidden>
+      <h2>Deleted next</h2>
+      <canvas id="map" width="400" height="250" aria-hidden="true"></canvas>
+      <ol id="sectionList"></ol>
+    </aside>
+    <ul id="feed" aria-hidden="true"></ul>
 
     <section class="screen" id="start">
-      <div class="window">
-        <div class="titlebar"><span>Are you sure you want to stay on this page?</span></div>
-        <div class="content">
+      <div class="window wide split">
+        <div class="pitch">
           <h1>Cursor Royale</h1>
-          <p>The page is being deleted. Be the last cursor on it.</p>
-          <dl>
-            <dt>Move</dt><dd>Your arrow chases your mouse.</dd>
-            <dt>Pop-up</dt><dd>Click to drop a window. It holds anyone under it for 2 seconds.</dd>
-            <dt>The X</dt><dd>Get close and click it to delete everyone trapped inside.</dd>
-            <dt>Scrollbar</dt><dd>Click above or below your arrow to shove everyone else that way.</dd>
-            <dt>Red</dt><dd>That part of the page is about to go. Leave.</dd>
-          </dl>
+          <p class="goal">Be the last cursor left on a page that keeps getting deleted.</p>
           <form id="startForm">
             <label for="name">Your name</label>
             <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Player">
             <div class="actions">
-              <button class="primary" type="submit">Play against 5 bots</button>
+              <button class="primary" id="joinRoom" type="submit" hidden>Join room</button>
+              <button class="primary" id="playBots" type="submit">Play against 5 bots</button>
+              <button id="createRoom" type="button">Create room</button>
             </div>
+            <p class="notice" id="notice" role="status" hidden></p>
           </form>
+          <p id="roomHelp">A room gives you a link, so up to 7 friends can join.</p>
+          <p id="record" hidden></p>
+        </div>
+        <div class="guide">
+          <div class="tabs" role="group" aria-label="How to play">
+            <button data-tab="basics" aria-pressed="true">How to play</button>
+            <button data-tab="weapons" aria-pressed="false">Weapons</button>
+            <button data-tab="websites" aria-pressed="false">Websites</button>
+            <button data-tab="friends" aria-pressed="false">Ghosts and rooms</button>
+          </div>
+          <div class="panels">
+          <div data-panel="basics" id="basics">
+          <ol class="steps">
+            <li>
+              <canvas data-scene="grab" aria-hidden="true"></canvas>
+              <h3><b>1.</b> Grab a weapon</h3>
+              <p>Move your mouse and your arrow follows. Run over a yellow circle.</p>
+            </li>
+            <li>
+              <canvas data-scene="trap" aria-hidden="true"></canvas>
+              <h3><b>2.</b> Trap a rival</h3>
+              <p>Click on them to drop a pop-up. It holds rivals under it for 2 seconds, never you.</p>
+            </li>
+            <li>
+              <canvas data-scene="close" aria-hidden="true"></canvas>
+              <h3><b>3.</b> Click the red X</h3>
+              <p>Run up to the X and click it before time runs out. Everyone inside is deleted.</p>
+            </li>
+          </ol>
+          <ul class="also">
+            <li>
+              <canvas data-scene="red" aria-hidden="true"></canvas>
+              <div><h3>Red means leave</h3><p>A flashing part of the page is deleted after 5 seconds, with anyone on it.</p></div>
+            </li>
+            <li>
+              <canvas data-scene="scroll" aria-hidden="true"></canvas>
+              <div><h3>Scrollbar</h3><p>Click above or below your arrow. Everyone else slides that way, maybe off the page.</p></div>
+            </li>
+          </ul>
+          </div>
+          <ul class="facts off" data-panel="weapons">
+            <li><canvas data-icon="popup" width="68" height="60" aria-hidden="true"></canvas><div><h3>Pop-up</h3><p>Click a rival to trap them for 2 seconds, then click the red X. This is how you delete people.</p></div></li>
+            <li><canvas data-icon="scrollbar" width="68" height="60" aria-hidden="true"></canvas><div><h3>Scrollbar</h3><p>Click above or below your arrow. Every rival slides that way, maybe off the page. Gone after 2 minutes.</p></div></li>
+            <li><canvas data-icon="spinner" width="68" height="60" aria-hidden="true"></canvas><div><h3>Spinner</h3><p>Click when rivals are inside your circle. They crawl for 3 seconds, so a pop-up is easy to land.</p></div></li>
+            <li><canvas data-icon="blocker" width="68" height="60" aria-hidden="true"></canvas><div><h3>Ad blocker</h3><p>Works by itself: it stops the next window that lands on you. You can still hold a weapon.</p></div></li>
+            <li><canvas data-icon="boost" width="68" height="60" aria-hidden="true"></canvas><div><h3>Close call</h3><p>Not a weapon. Leave a dashed box or a red section at the last moment for a burst of speed.</p></div></li>
+          </ul>
+          <div class="off" data-panel="websites">
+            <p>Every match is on another website, and each one has its own twist.</p>
+            <ul class="twists" id="twists"></ul>
+          </div>
+          <ul class="twists off" data-panel="friends">
+            <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and push weapons towards or away from the others.</p></li>
+            <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. Votes close when the red warning starts, and a tie keeps the plan.</p></li>
+            <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown.</p></li>
+            <li><h3>Your record</h3><p>Wins, streaks and your longest life are kept in this browser. Every match also earns you a title.</p></li>
+          </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="lobby" hidden>
+      <div class="window">
+        <div class="titlebar">Someone wants to share this page</div>
+        <div class="content">
+          <h2>Your room</h2>
+          <p>Send the link to your friends. When everyone is in the list, the host starts the match. Rooms play best of 5 rounds.</p>
+          <label for="link">Room link</label>
+          <div class="copy">
+            <input id="link" readonly>
+            <button id="copy">Copy link</button>
+          </div>
+          <ul class="people" id="members"></ul>
+          <p class="notice" id="lobbyNotice" role="status"></p>
+          <div class="actions">
+            <button class="primary" id="startMatch">Start match</button>
+            <button id="leave">Leave room</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="lost" hidden>
+      <div class="window">
+        <div class="titlebar">Page unavailable</div>
+        <div class="content">
+          <h2>Connection lost</h2>
+          <p>Reconnecting. Your place is held for 10 seconds.</p>
         </div>
       </div>
     </section>
 
     <section class="screen" id="results" hidden>
       <div class="window">
-        <div class="titlebar"><span>This page has stopped responding</span></div>
+        <div class="titlebar">This page has stopped responding</div>
         <div class="content">
           <h2 id="verdict"></h2>
+          <p id="award"></p>
+          <p id="series"></p>
           <p id="summary"></p>
+          <p class="tip" id="tip"></p>
           <ol class="people" id="ranking"></ol>
+          <p class="notice" id="resultNotice" role="status"></p>
           <div class="actions">
             <button class="primary" id="again">Play again</button>
             <button id="menu">Back to start</button>

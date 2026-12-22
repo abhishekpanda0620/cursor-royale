@@ -47,7 +47,7 @@ test('bots leave a flashing section, but only after a 250 to 500 ms reaction', (
     let reactedAt = null;
     while (g.s.time < 30000) {
       const inputs = botInputs(g.bots, g.s);
-      if (reactedAt === null && g.s.time >= 25000 && inputs.b1.y < 880) reactedAt = g.s.time - 25000;
+      if (reactedAt === null && g.s.time >= 25000 && inputs.b1.y < 940) reactedAt = g.s.time - 25000;
       if (reactedAt === null) inputs.b1 = { x: 300, y: 940, click: null };
       step(g.s, inputs, CONFIG.stepMs);
     }
@@ -120,4 +120,23 @@ test('100 bot-only matches each end within 200 s of game time', () => {
     assert.ok(s.over, `seed ${seed} never ended`);
     assert.ok(s.time <= 200000, `seed ${seed} took ${s.time}`);
   }
+});
+
+test('bots run slower than a player who keeps the mouse ahead of the arrow', () => {
+  const top = (CONFIG.maxSpeed * CONFIG.stepMs) / 1000;
+  const s = createGame(5, ['human', ...IDS.slice(1)]);
+  const bots = createBots(IDS.slice(1), 5);
+  place(s, 'human', 100, 600);
+  let fastestBot = 0;
+  for (let i = 0; i < 20; i++) {
+    const before = s.players.map((p) => ({ x: p.x, y: p.y }));
+    step(s, { ...botInputs(bots, s), human: { x: 1500, y: 600 } }, CONFIG.stepMs);
+    s.players.forEach((p, n) => {
+      const d = Math.hypot(p.x - before[n].x, p.y - before[n].y);
+      if (p.id === 'human') assert.ok(Math.abs(d - top) < 1e-6);
+      else fastestBot = Math.max(fastestBot, d);
+    });
+  }
+  assert.ok(fastestBot > 0 && fastestBot <= top * CONFIG.bot.speed + 1e-6);
+  assert.ok(CONFIG.bot.speed < 1);
 });

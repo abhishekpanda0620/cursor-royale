@@ -1,6 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+import { BOT_NAMES, addBot, botInputs, createBots } from './src/bots.js';
+import { SITES } from './src/sites.js';
+import { CONFIG, clamp, createGame, snapshot, step } from './src/rules.js';
 
 const HTML = 'text/html; charset=utf-8';
 const JS = 'text/javascript; charset=utf-8';
@@ -11,6 +16,10 @@ const FILES = new Map([
   ['/index.html', ['index.html', HTML]],
   ['/src/rules.js', ['src/rules.js', JS]],
   ['/src/bots.js', ['src/bots.js', JS]],
+  ['/src/sites.js', ['src/sites.js', JS]],
+  ['/src/hints.js', ['src/hints.js', JS]],
+  ['/src/stats.js', ['src/stats.js', JS]],
+  ['/src/sound.js', ['src/sound.js', JS]],
   ['/src/client.js', ['src/client.js', JS]],
 ]);
 
@@ -36,14 +45,355 @@ async function serveFile(req, res) {
   }
 }
 
-export function createGameServer() {
+const HEARTBEAT_MS = 5000; // how often to check that a silent client is still there
+const MAX_BACKLOG = 64 * 1024; // skip updates for a client that cannot keep up
+const REPLACED = 4000; // close code: the same player connected again elsewhere
+
+/** A message the client should be told was refused. */
+class Refusal extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const secret = (bytes) => randomBytes(bytes).toString('base64url');
+
+function cleanName(name) {
+  if (typeof name !== 'string') throw new Refusal('bad-message', 'A name must be text.');
+  const visible = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu, '').trim();
+  return [...visible].slice(0, CONFIG.match.maxName).join('').trim() || 'Player';
+}
+
+function readPoint(msg) {
+  if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) {
+    throw new Refusal('bad-message', 'A position needs two numbers.');
+  }
+  return { x: clamp(msg.x, 0, CONFIG.world.w), y: clamp(msg.y, 0, CONFIG.world.h) };
+}
+
+function send(socket, msg) {
+  const text = typeof msg === 'string' ? msg : JSON.stringify(msg);
+  if (socket?.readyState === WebSocket.OPEN) socket.send(text);
+}
+
+const newSeries = () => ({ round: 0, of: CONFIG.match.rounds, wins: {}, champions: null });
+
+/** One match-sized group of people. Rooms share nothing with each other. */
+class Room {
+  constructor(net, tickMs, onDelete) {
+    this.net = net;
+    this.tickMs = tickMs;
+    this.onDelete = onDelete;
+    this.code = secret(12);
+    this.members = new Map(); // id -> { id, name, colour, token, socket, input, click, awayTimer }
+    this.host = null;
+    this.nextId = 1;
+    this.game = null;
+    this.bots = null;
+    this.people = []; // everyone in the current match, bots included
+    this.look = randomBytes(1)[0]; // which website the arena is, one further each match
+    this.series = newSeries();
+    this.playing = false;
+    this.tickTimer = null;
+    this.emptyTimer = null;
+  }
+
+  broadcast(msg) {
+    const text = JSON.stringify(msg);
+    for (const m of this.members.values()) send(m.socket, text);
+  }
+
+  announce() {
+    this.broadcast({
+      t: 'room',
+      host: this.host,
+      playing: this.playing,
+      series: this.series,
+      members: [...this.members.values()].map((m) => ({
+        id: m.id, name: m.name, colour: m.colour, connected: m.socket !== null,
+      })),
+    });
+  }
+
+  freeColours() {
+    const used = new Set([...this.members.values()].map((m) => m.colour));
+    return Array.from({ length: this.net.maxPlayers }, (_, i) => i).filter((c) => !used.has(c));
+  }
+
+  join(socket, name) {
+    if (this.playing) throw new Refusal('playing', 'That match has already started. Try again when it ends.');
+    if (this.members.size >= this.net.maxPlayers) throw new Refusal('full', 'That room is full.');
+    const member = {
+      id: `p${this.nextId++}`,
+      name,
+      colour: this.freeColours()[0],
+      token: secret(24),
+      socket: null,
+      input: null,
+      click: null,
+      awayTimer: null,
+    };
+    this.members.set(member.id, member);
+    this.seat(member, socket);
+    return member;
+  }
+
+  rejoin(socket, token) {
+    const member = [...this.members.values()].find((m) => m.token === token);
+    if (!member) throw new Refusal('no-seat', 'Your place in that room is gone.');
+    const old = member.socket;
+    this.seat(member, socket);
+    old?.close(REPLACED, 'Connected somewhere else');
+    return member;
+  }
+
+  seat(member, socket) {
+    clearTimeout(member.awayTimer);
+    clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    member.socket = socket;
+    if (!this.members.get(this.host)?.socket) this.host = member.id;
+    send(socket, { t: 'joined', room: this.code, you: member.id, token: member.token });
+    this.announce();
+    if (this.playing) send(socket, this.matchMessage());
+  }
+
+  /** The connection dropped. The seat is kept for a while. */
+  disconnect(member, socket) {
+    if (member.socket !== socket) return; // already replaced by a newer connection
+    member.socket = null;
+    member.awayTimer = setTimeout(() => this.leave(member), this.net.rejoinMs);
+    this.afterExit(member);
+  }
+
+  /** Gone for good. In a match, a bot plays on with the same arrow. */
+  leave(member) {
+    clearTimeout(member.awayTimer);
+    member.socket = null;
+    this.members.delete(member.id);
+    if (this.playing) addBot(this.bots, member.id);
+    this.afterExit(member);
+  }
+
+  afterExit(member) {
+    const present = [...this.members.values()].filter((m) => m.socket);
+    if (this.host === member.id && present.length) this.host = present[0].id;
+    if (!present.length) {
+      this.emptyTimer ??= setTimeout(() => this.delete(), this.net.emptyRoomMs);
+    }
+    this.announce();
+  }
+
+  start(member) {
+    if (member.id !== this.host) throw new Refusal('not-host', 'Only the host can start the match.');
+    if (this.playing) throw new Refusal('playing', 'The match is already running.');
+    const colours = this.freeColours();
+    this.people = [...this.members.values()].map((m) => ({
+      id: m.id, name: m.name, colour: m.colour, bot: false,
+    }));
+    for (let i = 0; this.people.length < CONFIG.match.fillTo; i++) {
+      this.people.push({ id: `bot${i + 1}`, name: BOT_NAMES[i], colour: colours[i], bot: true });
+    }
+    const seed = randomBytes(4).readUInt32LE();
+    this.look += 1;
+    const { twist } = SITES[this.look % SITES.length];
+    this.game = createGame(seed, this.people.map((p) => p.id), { twist: twist.id, extras: true });
+    this.bots = createBots(this.people.filter((p) => p.bot).map((p) => p.id), seed);
+    for (const m of this.members.values()) Object.assign(m, { input: null, click: null });
+    if (this.series.champions) this.series = newSeries();
+    this.series.round += 1;
+    this.playing = true;
+    this.announce();
+    this.broadcast(this.matchMessage());
+    this.schedule(performance.now() + this.tickMs);
+  }
+
+  matchMessage() {
+    return { t: 'match', look: this.look, people: this.people, s: snapshot(this.game) };
+  }
+
+  /** Timers fire a little late, so each tick aims at a due time instead of drifting. */
+  schedule(due) {
+    this.tickTimer = setTimeout(() => {
+      try {
+        this.tick();
+        const now = performance.now();
+        const next = due + this.tickMs;
+        if (this.playing) this.schedule(next < now - 250 ? now : next);
+      } catch (error) {
+        console.error('A room failed and was closed:', error);
+        this.broadcast({ t: 'error', code: 'room-failed', message: 'Something broke in this room. Please make a new one.' });
+        this.delete();
+      }
+    }, Math.max(0, due - performance.now()));
+  }
+
+  tick() {
+    const inputs = botInputs(this.bots, this.game);
+    for (const m of this.members.values()) {
+      const p = this.game.players.find((q) => q.id === m.id);
+      if (p) inputs[m.id] = { ...(m.input ?? { x: p.x, y: p.y }), click: m.click };
+      m.click = null;
+    }
+    step(this.game, inputs, CONFIG.stepMs);
+    const text = JSON.stringify({ t: 'state', s: snapshot(this.game) });
+    for (const { socket } of this.members.values()) {
+      if (this.game.over || (socket?.bufferedAmount ?? 0) < MAX_BACKLOG) send(socket, text);
+    }
+    if (this.game.over) {
+      this.playing = false;
+      this.score(this.game.winner);
+      this.announce();
+    }
+  }
+
+  /** Whoever wins most of the rounds takes the series. More than half ends it early. */
+  score(winner) {
+    const { round, of, wins } = this.series;
+    if (winner) wins[winner] = (wins[winner] ?? 0) + 1;
+    const most = Math.max(0, ...Object.values(wins));
+    if (round < of && most <= of / 2) return;
+    this.series.champions = Object.keys(wins).filter((id) => wins[id] === most);
+  }
+
+  delete() {
+    clearTimeout(this.tickTimer);
+    clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    this.playing = false;
+    for (const m of this.members.values()) {
+      clearTimeout(m.awayTimer);
+      m.socket?.close(1000);
+      m.socket = null;
+    }
+    this.onDelete(this);
+  }
+}
+
+/** Counts a message, and says whether the client is still under its limit. */
+function underLimit(client, limit) {
+  const now = performance.now();
+  client.recent = client.recent.filter((at) => now - at < 1000);
+  if (client.recent.length >= limit) return false;
+  client.recent.push(now);
+  return true;
+}
+
+/**
+ * options, for tests: net overrides CONFIG.net, tickMs is the real time
+ * between steps (the game itself always advances CONFIG.stepMs per step).
+ */
+export function createGameServer(options = {}) {
+  const net = { ...CONFIG.net, ...options.net };
+  const tickMs = options.tickMs ?? CONFIG.stepMs;
+  const rooms = new Map();
   const server = http.createServer(serveFile);
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: net.maxMessageBytes, // larger messages close the connection
+    perMessageDeflate: false,
+  });
+  wss.on('error', () => {}); // listen() already reports server errors
+
+  const findRoom = (code) => {
+    const room = typeof code === 'string' ? rooms.get(code) : null;
+    if (!room) throw new Refusal('no-room', 'That room does not exist any more.');
+    return room;
+  };
+  const enter = (client, room, member) => Object.assign(client, { room, member });
+
+  const outside = new Map([ // allowed before entering a room
+    ['create', (client, msg) => {
+      const name = cleanName(msg.name);
+      const room = new Room(net, tickMs, (r) => rooms.delete(r.code));
+      rooms.set(room.code, room);
+      enter(client, room, room.join(client.socket, name));
+    }],
+    ['join', (client, msg) => {
+      const room = findRoom(msg.room);
+      enter(client, room, room.join(client.socket, cleanName(msg.name)));
+    }],
+    ['rejoin', (client, msg) => {
+      const room = findRoom(msg.room);
+      enter(client, room, room.rejoin(client.socket, msg.token));
+    }],
+  ]);
+  const inside = new Map([ // allowed once in a room
+    ['in', ({ member }, msg) => { member.input = readPoint(msg); }],
+    ['click', ({ member }, msg) => { member.click = readPoint(msg); }],
+    ['start', ({ room, member }) => room.start(member)],
+    ['leave', (client) => {
+      const { room, member } = client;
+      enter(client, null, null);
+      room.leave(member);
+    }],
+  ]);
+
+  function receive(client, data, isBinary) {
+    if (!underLimit(client, net.messagesPerSecond)) return;
+    // Replaced by a newer connection, or the room is gone: this one is closing.
+    if (client.member && client.member.socket !== client.socket) return;
+    try {
+      let msg = null;
+      try {
+        if (!isBinary) msg = JSON.parse(data.toString());
+      } catch { /* refused just below */ }
+      const handler = (client.room ? inside : outside).get(msg?.t);
+      if (!handler) throw new Refusal('bad-message', 'That message makes no sense here.');
+      handler(client, msg);
+    } catch (error) {
+      if (!(error instanceof Refusal)) console.error('A message failed:', error);
+      const known = error instanceof Refusal;
+      send(client.socket, {
+        t: 'error',
+        code: known ? error.code : 'failed',
+        message: known ? error.message : 'That did not work.',
+      });
+    }
+  }
+
+  wss.on('connection', (socket) => {
+    const client = { socket, room: null, member: null, recent: [] };
+    socket.isAlive = true;
+    socket.on('pong', () => { socket.isAlive = true; });
+    socket.on('message', (data, isBinary) => receive(client, data, isBinary));
+    socket.on('error', () => {}); // the close event follows and does the work
+    socket.on('close', () => client.room?.disconnect(client.member, socket));
+  });
+
+  let heartbeat = null;
+  const checkClients = () => {
+    for (const socket of wss.clients) {
+      if (!socket.isAlive) {
+        socket.terminate();
+        continue;
+      }
+      socket.isAlive = false;
+      socket.ping();
+    }
+  };
+
   return {
+    rooms,
     listen: (port) => new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, () => resolve(server.address().port));
+      server.listen(port, () => {
+        heartbeat = setInterval(checkClients, HEARTBEAT_MS);
+        resolve(server.address().port);
+      });
     }),
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise((resolve) => {
+      clearInterval(heartbeat);
+      for (const socket of wss.clients) {
+        socket.removeAllListeners('close');
+        socket.terminate();
+      }
+      for (const room of [...rooms.values()]) room.delete();
+      wss.close();
+      server.close(resolve);
+    }),
   };
 }
 
