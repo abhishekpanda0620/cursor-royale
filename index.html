@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cursor Royale</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --ink: #1d2733;
+    --muted: #55636f;
+    --pine: #12544b;
+    --marigold: #f4b731;
+    --alarm: #d92d3a;
+    --void: #2a303b;
+    --slab: Rockwell, "Roboto Slab", "Bitstream Charter", "DejaVu Serif", Georgia, serif;
+    --body: Verdana, "DejaVu Sans", Geneva, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--void);
+    color: var(--ink);
+    font: 14px/1.5 var(--body);
+  }
+  [hidden] { display: none !important; }
+
+  /* The HUD is dressed as the browser's own toolbar. */
+  #hud {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 52px;
+    padding: 0 14px;
+    background: #dfe5ea;
+    white-space: nowrap;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: #fff;
+  }
+  .chip b { font-variant-numeric: tabular-nums; }
+  #address {
+    position: relative;
+    flex: 1;
+    justify-content: space-between;
+    min-width: 0;
+    border-radius: 17px;
+    overflow: hidden;
+  }
+  #address span { overflow: hidden; text-overflow: ellipsis; }
+  #loading {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 4px;
+    transform-origin: left;
+    transform: scaleX(0);
+    background: var(--pine);
+  }
+  #address.warn { background: #ffe3e4; }
+  #address.warn #loading { background: var(--alarm); }
+
+  #stage { position: relative; flex: 1; min-height: 0; }
+  canvas { position: absolute; inset: 0; margin: auto; cursor: none; touch-action: none; }
+
+  /* Screens are pop-up windows, like everything else that ruins your day here. */
+  .screen {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 12px;
+    overflow: auto;
+    background: rgb(29 39 51 / 0.45);
+  }
+  .window {
+    width: min(540px, 100%);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 18px 50px rgb(0 0 0 / 0.4);
+    overflow: hidden;
+  }
+  .titlebar {
+    padding: 9px 14px;
+    background: var(--pine);
+    color: #fff;
+    font-size: 13px;
+  }
+  .content { padding: 20px 26px 24px; }
+  h1, h2 { margin: 0 0 6px; font-family: var(--slab); line-height: 1.1; }
+  h1 { font-size: 42px; }
+  h2 { font-size: 30px; }
+  p { margin: 0 0 14px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 18px; }
+  dt { font-weight: bold; }
+  dd { margin: 0; }
+  label { display: block; margin-bottom: 4px; font-weight: bold; }
+  input {
+    width: 100%;
+    padding: 9px 12px;
+    border: 2px solid #b8c3cc;
+    border-radius: 6px;
+    color: var(--ink);
+    font: inherit;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  button {
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 6px;
+    background: #dfe5ea;
+    color: var(--ink);
+    font: bold 14px var(--body);
+    cursor: pointer;
+  }
+  button.primary { background: var(--marigold); }
+  button:hover { filter: brightness(0.94); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #hud button { padding: 7px 14px; }
+  :focus-visible { outline: 3px solid #2457d6; outline-offset: 2px; }
+  ol, ul { margin: 0; padding: 0; list-style: none; }
+  .people li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid #e4e9ed;
+  }
+  .people .swatch { width: 14px; height: 14px; border-radius: 3px; }
+  .people .who { font-weight: bold; }
+  .people .note { margin-left: auto; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+  <header id="hud">
+    <div class="chip" id="weapon" hidden></div>
+    <div class="chip" id="address">
+      <span id="next">scrollfordgazette.example</span>
+      <b id="countdown"></b>
+      <div id="loading"></div>
+    </div>
+    <div class="chip" id="left" hidden></div>
+    <button id="quit" hidden>Play again</button>
+  </header>
+
+  <main id="stage">
+    <canvas id="canvas" aria-label="Game arena: a news page seen from above"></canvas>
+
+    <section class="screen" id="start">
+      <div class="window">
+        <div class="titlebar"><span>Are you sure you want to stay on this page?</span></div>
+        <div class="content">
+          <h1>Cursor Royale</h1>
+          <p>The page is being deleted. Be the last cursor on it.</p>
+          <dl>
+            <dt>Move</dt><dd>Your arrow chases your mouse.</dd>
+            <dt>Pop-up</dt><dd>Click to drop a window. It holds anyone under it for 2 seconds.</dd>
+            <dt>The X</dt><dd>Get close and click it to delete everyone trapped inside.</dd>
+            <dt>Scrollbar</dt><dd>Click above or below your arrow to shove everyone else that way.</dd>
+            <dt>Red</dt><dd>That part of the page is about to go. Leave.</dd>
+          </dl>
+          <form id="startForm">
+            <label for="name">Your name</label>
+            <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Player">
+            <div class="actions">
+              <button class="primary" type="submit">Play against 5 bots</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="results" hidden>
+      <div class="window">
+        <div class="titlebar"><span>This page has stopped responding</span></div>
+        <div class="content">
+          <h2 id="verdict"></h2>
+          <p id="summary"></p>
+          <ol class="people" id="ranking"></ol>
+          <div class="actions">
+            <button class="primary" id="again">Play again</button>
+            <button id="menu">Back to start</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/src/client.js"></script>
+</body>
+</html>
