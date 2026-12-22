@@ -121,10 +121,17 @@ function advance(s, next, now) {
     if (next.winner && next.winner === s.me) {
       addEffect(s, { type: 'confetti', id: s.me }, now);
       callOut('Last cursor standing!', MARIGOLD, now, 1300);
-      sound('win');
-    }
+      sound(winsSeries(s) ? 'champion' : 'win');
+    } else if (s.me !== null) sound('over');
     setTimeout(() => { if (session === s) showResults(s); }, 1200);
   }
+}
+
+/** Whether winning this match also settles the best of five. */
+function winsSeries(s) {
+  if (!s.online) return false;
+  const { of, wins } = online.series;
+  return (wins[s.me] ?? 0) + 1 > of / 2;
 }
 
 let shout = null; // the big line across the arena: { label, colour, start, ms }
@@ -162,9 +169,10 @@ function react(s, e, now) {
   } else if (e.by === s.me) {
     shake = { start: now, power: 10 };
     callOut(`Deleted ${nameOf(s, e.id)}!`, s.people[s.me].colour, now);
-    sound('knockout');
+    sound('knockout', matchResult(s).kills);
   } else if (left === 2 && s.cur.players.find((p) => p.id === s.me).alive) {
     callOut('Final two', INK, now);
+    sound('finalTwo');
   }
 }
 
@@ -198,7 +206,10 @@ function play(next) {
   demo = null;
   setSite(next.look);
   clearStage();
-  if (next.cur.time < 1000) callOut(SITES[site].twist.name, MARIGOLD, performance.now(), 1800);
+  if (next.cur.time < 1000) {
+    callOut(SITES[site].twist.name, MARIGOLD, performance.now(), 1800);
+    sound('start');
+  }
   show(null);
 }
 
@@ -737,7 +748,7 @@ function updateHud(s) {
   $('exit').hidden = !watching;
   setText('exit', s.online ? 'Leave room' : 'Back to start');
   const second = Math.ceil(next.left / 1000);
-  if (me.alive && !s.cur.over && next.left <= CONFIG.flashMs && second !== s.ticked) sound('tick');
+  if (me.alive && !s.cur.over && next.left <= CONFIG.flashMs && second !== s.ticked) sound('tick', second);
   s.ticked = second;
 }
 
