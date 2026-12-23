@@ -8,28 +8,63 @@ export const TOUCH = {
   holdMs: 140, // resting this long without moving also steers
   lift: 30, // screen px the arrow stays above the fingertip, so it can be seen
   snap: 32, // screen px, how near a tap must be to count as a hit
+  magnet: 22, // screen px, how near a finger must be to steer onto a weapon or an X
 };
 const SNAP = 85; // world px, the least a tap may be off and still hit
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
+const nearest = (points, to) => points.sort((a, b) => dist(a, to) - dist(b, to))[0];
+const byId = (view, id) => view.players.find((p) => p.id === id);
+
+/** The X of every window that would delete somebody else. */
+function openXs(view, meId) {
+  return view.popups
+    .filter((w) => w.landed && view.players.some((p) => p.id !== meId && p.alive && p.trapped && contains(w, p.x, p.y)))
+    .map(closeButton);
+}
+
 /** Fingers are blunt: moves a tap onto the X or the rival it was meant for. */
 export function snapTap(view, meId, at, reach = SNAP) {
   const near = Math.max(SNAP, reach);
-  const me = view.players.find((p) => p.id === meId);
+  const me = byId(view, meId);
   if (!me?.alive) return at;
-  const rivals = view.players.filter((p) => p.alive && p.id !== meId);
-  const x = view.popups
-    .filter((w) => w.landed && rivals.some((p) => p.trapped && contains(w, p.x, p.y)))
-    .map(closeButton)
-    .filter((c) => dist(c, me) <= CONFIG.popup.closeReach && dist(c, at) <= near)
-    .sort((a, b) => dist(a, at) - dist(b, at))[0];
+  const x = nearest(openXs(view, meId)
+    .filter((c) => dist(c, me) <= CONFIG.popup.closeReach && dist(c, at) <= near), at);
   if (x) return x;
   if (me.weapon !== 'popup') return at;
-  const rival = rivals
-    .filter((p) => dist(p, at) <= near)
-    .sort((a, b) => dist(a, at) - dist(b, at))[0];
+  const rival = nearest(view.players.filter((p) => p.alive && p.id !== meId && dist(p, at) <= near), at);
   return rival ? { x: rival.x, y: rival.y } : at;
+}
+
+/** Steers onto the X or the weapon a finger is almost on. */
+export function magnet(view, meId, at, reach) {
+  const me = byId(view, meId);
+  if (!me?.alive) return at;
+  const close = (points) => nearest(points.filter((c) => dist(c, at) <= reach), at);
+  const goal = close(openXs(view, meId))
+    ?? close(view.pickups.filter((k) => (k.type === 'blocker' ? !me.shield : !me.weapon)));
+  return goal ? { x: goal.x, y: goal.y } : at;
+}
+
+/** The X to close right now, without waiting for a tap, or null. */
+export function xInReach(view, meId) {
+  const me = byId(view, meId);
+  if (!me?.alive || me.trapped) return null;
+  // A little less than the real reach, because online the arrow has moved on since.
+  return nearest(openXs(view, meId).filter((c) => dist(c, me) <= CONFIG.popup.closeReach * 0.85), me) ?? null;
+}
+
+/** What the attack button would do: who it hits, and where to click for it. */
+export function aim(view, meId) {
+  const me = byId(view, meId);
+  const weapon = me?.alive ? me.weapon : null;
+  const rivals = view.players.filter((p) => p.alive && p.id !== meId);
+  const inRange = weapon === 'popup' || weapon === 'spinner'
+    ? rivals.filter((p) => dist(p, me) <= CONFIG[weapon].range) : [];
+  if (weapon === 'spinner') return { weapon, ids: inRange.map((p) => p.id), at: inRange.length ? { x: me.x, y: me.y } : null };
+  const rival = nearest(inRange.filter((p) => !p.trapped), me);
+  return { weapon, ids: rival ? [rival.id] : [], at: rival ? { x: rival.x, y: rival.y } : null };
 }
 
 /** How far above a finger at y the arrow goes. Nothing at the bottom edge, so all of the page is in reach. */
@@ -38,5 +73,6 @@ export function liftFor(y, bottom) {
 }
 
 export const tapWords = (words) => words
+  .replace('Run to the red X and click it!', 'Run to the red X!')
   .replace(/\bClick(s?)\b/g, 'Tap$1')
   .replace(/\bclick(s?)\b/g, 'tap$1');

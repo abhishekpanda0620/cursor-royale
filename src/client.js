@@ -8,7 +8,7 @@ import {
 import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
 import { isMuted, setMuted, sound } from './sound.js';
-import { TOUCH, liftFor, snapTap, tapWords } from './touch.js';
+import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from './touch.js';
 import { readStats, record, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
@@ -111,9 +111,9 @@ function onlineSession(match) {
 
 function target(s) {
   if (touched) {
-    // Worked out again each time, because the camera moves under a resting finger.
     if (finger && (finger.moved || performance.now() - finger.at > TOUCH.holdMs)) {
-      goal = toWorld({ clientX: finger.clientX, clientY: finger.clientY - liftFor(finger.clientY, innerHeight) });
+      const at = toWorld({ clientX: finger.clientX, clientY: finger.clientY - liftFor(finger.clientY, innerHeight) });
+      goal = magnet(s.cur, s.me, at, TOUCH.magnet / fit);
     }
     if (goal) return goal;
   } else if (mouse.moved) return { x: mouse.x, y: mouse.y };
@@ -161,6 +161,9 @@ function react(s, e, now) {
   if (e.type === 'out') addFeed(s, e);
   if (s.me === null) return;
   const mine = e.id === s.me;
+  if (phone.matches && ((e.type === 'land' && e.trapped.includes(s.me)) || (e.type === 'out' && (mine || e.by === s.me)))) {
+    navigator.vibrate?.(e.type === 'land' ? 60 : 160);
+  }
   if (e.type === 'land') sound(e.trapped.includes(s.me) ? 'trapped' : 'land');
   else if (e.type === 'closeCall' && mine) {
     s.closeCalls = (s.closeCalls ?? 0) + 1;
@@ -236,6 +239,7 @@ function loop(now) {
     const t = session.frame(now);
     draw(session, t, now);
     updateHud(session);
+    closeNearX(session, now);
   } else {
     if (now - idleAt < 30) return; // half speed is plenty behind a menu
     idleAt = now;
@@ -338,6 +342,43 @@ function fire(at) {
   session.click({ x: at.x, y: at.y });
   addEffect(session, { type: 'tap', id: session.me, x: at.x, y: at.y }, performance.now());
 }
+/** On a touch screen, reaching the X is enough: it closes without a tap. */
+let closedAt = 0;
+function closeNearX(s, now) {
+  if (!touched || s.cur.over || now - closedAt < 200) return;
+  const x = xInReach(s.cur, s.me);
+  if (!x) return;
+  closedAt = now;
+  fire(x);
+}
+
+/** The attack button for the other thumb. It says what it will do, and aims by itself. */
+function updateFire(s) {
+  if (!roomToFire) return;
+  const me = s.cur.players.find((p) => p.id === s.me);
+  const { weapon, ids, at } = aim(s.cur, s.me);
+  const push = weapon === 'scrollbar';
+  $('fire').hidden = !me.alive || s.cur.over;
+  document.body.classList.toggle('firing', !$('fire').hidden);
+  $('fireDown').hidden = !push;
+  $('fireUp').disabled = !push && !at;
+  let label = 'No weapon yet';
+  if (push) label = 'Shove up';
+  else if (weapon === 'popup') label = at ? `Trap ${nameOf(s, ids[0])}` : 'Get closer to trap';
+  else if (weapon === 'spinner') label = at ? `Slow ${ids.length} ${ids.length === 1 ? 'rival' : 'rivals'}` : 'Get closer to slow';
+  setText('fireUp', label);
+}
+
+function pressFire(e, dir) {
+  e.preventDefault(); // no focus, no zoom, and the steering finger stays in charge
+  if (!session) return;
+  const { weapon, at } = aim(session.cur, session.me);
+  if (weapon === 'scrollbar') fire({ x: here.x, y: dir < 0 ? 0 : H });
+  else if (at) fire(at);
+}
+$('fireUp').addEventListener('pointerdown', (e) => pressFire(e, -1));
+$('fireDown').addEventListener('pointerdown', (e) => pressFire(e, 1));
+
 const fireTap = (e) => fire(snapTap(session.cur, session.me, toWorld(e), TOUCH.snap / fit));
 
 addEventListener('pointermove', (e) => {
@@ -379,7 +420,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const IDLE_HINT = {
   start: phone.matches
-    ? 'Your arrow runs to your finger. Tap a rival to attack. About two minutes a match.'
+    ? 'Your arrow runs to your finger. Turn your phone sideways for a bigger page.'
     : 'Pick a name and start. You need a mouse and about two minutes.',
   lobby: 'Waiting in the room. The match has not started yet.',
 };
@@ -807,9 +848,10 @@ function updateHud(s) {
   if (hudFor === s.cur) return;
   hudFor = s.cur;
   updatePanels(s);
+  updateFire(s);
   const me = s.cur.players.find((p) => p.id === s.me);
   const next = nextRemoval(s.cur);
-  setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ' + ad blocker' : ''));
+  setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ` + ad blocker ${Math.ceil(me.shieldMs / 1000)}s` : ''));
   drawHeld(me.weapon);
   $('weapon').hidden = !me.alive;
   const now = hint(s.cur, s.me, (id) => nameOf(s, id));
@@ -839,6 +881,7 @@ const page = document.createElement('canvas');
 const MAX_SCALE = 1; // canvas memory grows with the square of this
 let scale = 1;
 let fit = 1; // screen px per world px
+let roomToFire = false; // there is a panel to put the attack button in
 let big = 1; // arrows, names and weapons are drawn larger when the page is small on a phone
 let site = 0; // index in SITES
 
@@ -867,7 +910,7 @@ function fitStage() {
   const spare = stage.width - W * fit;
   const below = stage.height - H * fit;
   const under = spare < 130 && below >= 180; // upright phone: the panels go under the page
-  const both = spare >= 400 || under;
+  const both = spare >= (phone.matches ? 240 : 400) || under;
   const one = spare >= 130 || under;
   const left = one && !both ? spare : spare / 2;
   for (const [id, shown, width] of [['sidePlayers', one, left], ['sidePage', both, spare - left]]) {
@@ -875,6 +918,10 @@ function fitStage() {
     $(id).style.width = under ? '50%' : `${width}px`;
     $(id).style.top = under ? `${H * fit}px` : '';
   }
+  roomToFire = phone.matches && both;
+  $('fire').hidden = true; // updateFire shows it during a match
+  $('fire').style.width = under ? '100%' : `${spare - left}px`;
+  document.body.classList.toggle('stacked', under);
   document.body.classList.toggle('roomy', one);
 
   canvas.style.width = `${W * fit}px`;
@@ -1141,6 +1188,11 @@ function draw(s, t, now) {
   if (me && s.tone === 'danger') drawAlarm(now);
   drawShout(now);
   if (touched) {
+    const target = roomToFire && me && aim(cur, s.me);
+    if (target && target.weapon === 'popup' && target.at) {
+      const p = seen.find((q) => q.id === target.ids[0]);
+      if (p) ring(p.x + 12 * big, p.y + 24 * big, 44 * big, ALARM, 6 * big);
+    }
     if (finger && goal) ring(goal.x, goal.y, 16 * big, s.people[s.me].colour, 5 * big);
     return;
   }
@@ -1280,6 +1332,14 @@ function tag(label, x, y, fill, size = 20) {
   text(ctx, label, x, y + size * 0.36, ctx.font, '#ffffff', 'center');
 }
 
+/** The ad blocker's ring drains as it runs out, and blinks for the last two seconds. */
+function drawShield(left, now) {
+  const top = -Math.PI / 2;
+  ring(12, 24, 40, 'rgb(58 167 255 / 0.25)', 5);
+  if (left < 2000 && !calm.matches && Math.floor(now / 150) % 2) return;
+  ring(12, 24, 40, '#3aa7ff', 5, top, top + Math.PI * 2 * (left / CONFIG.blocker.lastsMs));
+}
+
 function drawArrow(s, p, now) {
   const { name, colour } = s.people[p.id];
   const wobble = p.trapped && !calm.matches ? Math.sin(now / 18) * 3 : 0;
@@ -1313,7 +1373,7 @@ function drawArrow(s, p, now) {
   text(ctx, label, x + 7, y + 17, ctx.font, '#ffffff');
   if (p.weapon) drawIcon(p.weapon, x + w + 16, y + 12, 0.6);
   if (isLeader(s, p.id)) drawCrown(12, -10);
-  if (p.shield) ring(12, 24, 40, '#3aa7ff', 4);
+  if (p.shield) drawShield(p.shieldMs, now);
   if (p.slowMs > 0) drawSpinner(12, 24, 34, 6, now);
   ctx.restore();
 }
@@ -1371,7 +1431,10 @@ function drawGhost(s, p) {
 
 /** What a ghost can click to vote for. */
 function drawVotes(view) {
-  for (const id of voteChoices(view)) {
+  const choices = voteChoices(view);
+  // The search bar in the header is the last safe spot, so nobody can vote it away.
+  if (choices.length) tag('Header always goes last', 1350, 60, '#5b6778', Math.min(24 * big, 34));
+  for (const id of choices) {
     const r = CONFIG.sections[id];
     const n = view.votes[id] ?? 0;
     ctx.setLineDash([18, 12]);
@@ -1976,6 +2039,15 @@ if (phone.matches) {
   const words = document.createTreeWalker(document.querySelector('.guide'), NodeFilter.SHOW_TEXT);
   while (words.nextNode()) words.currentNode.data = tapWords(words.currentNode.data);
   if (navigator.share) $('copy').textContent = 'Share link';
+}
+
+// Not on iPhones, where only videos can fill the screen.
+if (phone.matches && document.fullscreenEnabled) {
+  $('full').hidden = false;
+  $('full').addEventListener('click', () => {
+    const change = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    change.catch(() => {});
+  });
 }
 
 function showSound() {

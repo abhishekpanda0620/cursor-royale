@@ -17,14 +17,15 @@ A section of the page is deleted every 30 seconds, after a 5 second warning. The
 | | Mouse | Touch |
 |---|---|---|
 | Move | Move the mouse | Put a finger on the page, the arrow runs to it |
-| Attack | Click | Tap, with the same finger or a second one |
+| Attack | Click | Tap a rival, or use the big button, which aims for you |
+| Close the red X | Click it | Just reach it |
 
 ### Weapons
 
 - **Pop-up:** traps rivals, and the red X deletes them.
 - **Scrollbar:** click above or below your arrow to shove every rival that way.
 - **Spinner:** slows rivals inside your circle for 3 seconds.
-- **Ad blocker:** stops the next pop-up that lands on you.
+- **Ad blocker:** stops the next pop-up that lands on you. Runs out after 10 seconds.
 
 Leaving a dashed box or a red section at the last moment gives a short burst of speed.
 

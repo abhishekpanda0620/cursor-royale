@@ -39,6 +39,7 @@ export const CONFIG = {
   },
   scrollbar: { push: 150, pushMs: 400, startMs: 15000, stopMs: 120000 },
   spinner: { range: 300, slow: 0.4, slowMs: 3000 }, // slow is a share of normal speed
+  blocker: { lastsMs: 10000 }, // gone after this, or after the first window it stops
   extraMix: { popup: 0.62, blocker: 0.13, spinner: 0.13 }, // the rest are scrollbars
 
   closeCall: {
@@ -149,6 +150,7 @@ export function createGame(seed, playerIds, { twist = null, extras = false } = {
       alive: true,
       weapon: null, // 'popup', 'scrollbar', 'spinner' or null
       shield: false, // has an ad blocker
+      shieldMs: 0, // how much longer it lasts
       slowMs: 0,
       boostMs: 0,
       vx: 0, // px per second, only used in low gravity
@@ -557,6 +559,7 @@ function updatePopups(state, dtMs) {
     for (const p of under) {
       if (!p.shield) continue;
       p.shield = false;
+      p.shieldMs = 0;
       state.events.push({ type: 'block', id: p.id, x: p.x, y: p.y });
     }
     for (const p of rivals) {
@@ -620,7 +623,7 @@ function updatePickups(state, dtMs) {
       if (d <= nearest) [taker, nearest] = [p, d];
     }
     if (!taker) return true;
-    if (k.type === 'blocker') taker.shield = true;
+    if (k.type === 'blocker') Object.assign(taker, { shield: true, shieldMs: CONFIG.blocker.lastsMs });
     else taker.weapon = k.type;
     state.events.push({ type: 'pickup', id: taker.id, weapon: k.type, x: k.x, y: k.y });
     return false;
@@ -663,6 +666,10 @@ export function step(state, inputs, dtMs) {
     if (p.pushing) scroll(p, dtMs);
     else if (!isTrapped(state, p)) walk(state, p, inputs[p.id], dtMs);
     p.slowMs = Math.max(0, p.slowMs - dtMs);
+    if (p.shieldMs > 0) {
+      p.shieldMs = Math.max(0, p.shieldMs - dtMs);
+      if (!p.shieldMs) p.shield = false;
+    }
     p.boostMs = Math.max(0, p.boostMs - dtMs);
   }
   checkFooting(state);
@@ -706,6 +713,7 @@ export function snapshot(state) {
       alive: p.alive,
       weapon: p.weapon,
       shield: p.shield,
+      shieldMs: p.shieldMs,
       slowMs: p.slowMs,
       boostMs: p.boostMs,
       vx: round(p.vx),

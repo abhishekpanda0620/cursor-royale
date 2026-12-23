@@ -299,6 +299,17 @@
   }
   .levels.above { margin: 0 0 10px; }
 
+  /* The attack button, for the thumb that is not steering. */
+  .firing #sidePage, .firing.stacked .side { bottom: 84px; }
+  #fire { position: absolute; right: 0; bottom: 0; display: flex; gap: 8px; height: 84px; padding: 8px; background: #151c28; }
+  #fire[hidden] { display: none; }
+  #fire button {
+    flex: 1; min-width: 0; padding: 4px 8px; border-radius: 16px; box-shadow: none; touch-action: none;
+    background: var(--marigold); color: var(--ink); font-size: 18px; font-weight: bold; line-height: 1.15; overflow-wrap: break-word;
+  }
+  #fire button:active { transform: scale(0.97); }
+  #fire button:disabled { background: #33415a; color: #c3cddb; opacity: 1; }
+
   /* Phones and other small windows. */
   body.phone { user-select: none; -webkit-user-select: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   body.phone input { user-select: text; -webkit-user-select: text; font-size: 16px; }
@@ -329,11 +340,18 @@
     .side h2 { margin-bottom: 6px; font-size: 15px; }
     .side li { margin-bottom: 4px; padding: 4px 8px; font-size: 13px; }
   }
-  @media (max-height: 500px) {
+  @media (max-height: 800px) and (max-width: 700px), (max-height: 500px) {
     #sidePage #map { display: none; } /* the list needs the room */
     .side li { flex-direction: row; justify-content: space-between; gap: 6px; }
   }
-  @media (max-width: 700px) {
+  @media (max-height: 400px) {
+    #hint { font-size: 12.5px; }
+    #fire { gap: 5px; padding: 5px; }
+    #fire button { padding: 2px; font-size: 15px; }
+    .side h2 { display: none; }
+    .side li { margin-bottom: 3px; padding: 2px 8px; }
+  }
+  @media (max-width: 700px) and (orientation: portrait) {
     #hud { flex-wrap: wrap; align-content: center; height: 80px; }
     #address { flex-basis: 100%; order: -1; }
     #left { margin-right: auto; }
@@ -358,6 +376,7 @@
     <div class="chip" id="left" hidden><div id="roster" aria-hidden="true"></div><span id="leftText"></span></div>
     <button id="quit" hidden>Play again</button>
     <button id="exit" hidden>Back to start</button>
+    <button id="full" aria-label="Full screen" hidden>⛶</button>
     <button id="sound" aria-pressed="true">Sound on</button>
   </header>
   <div id="hint" role="status">Pick a name and start. You need a mouse and about two minutes.</div>
@@ -373,6 +392,10 @@
       <canvas id="map" width="400" height="250" aria-hidden="true"></canvas>
       <ol id="sectionList"></ol>
     </aside>
+    <div id="fire" hidden>
+      <button id="fireUp"></button>
+      <button id="fireDown" hidden>Shove down</button>
+    </div>
     <ul id="feed" aria-hidden="true"></ul>
 
     <section class="screen" id="start">
@@ -412,12 +435,12 @@
             <li>
               <canvas data-scene="trap" aria-hidden="true"></canvas>
               <h3><b>2.</b> Trap a rival</h3>
-              <p data-touch="Tap on them to drop a pop-up, with the same finger or another. It holds rivals for 2 seconds, never you.">Click on them to drop a pop-up. It holds rivals under it for 2 seconds, never you.</p>
+              <p data-touch="Tap the big button, or tap on them, to drop a pop-up. It holds rivals for 2 seconds, never you.">Click on them to drop a pop-up. It holds rivals under it for 2 seconds, never you.</p>
             </li>
             <li>
               <canvas data-scene="close" aria-hidden="true"></canvas>
               <h3><b>3.</b> Click the red X</h3>
-              <p>Run up to the X and click it before time runs out. Everyone inside is deleted.</p>
+              <p data-touch="Run to the X before time runs out. It closes when you reach it, and everyone inside is deleted.">Run up to the X and click it before time runs out. Everyone inside is deleted.</p>
             </li>
           </ol>
           <ul class="also">
@@ -435,7 +458,7 @@
             <li><canvas data-icon="popup" width="68" height="60" aria-hidden="true"></canvas><div><h3>Pop-up</h3><p>Click a rival to trap them for 2 seconds, then click the red X. This is how you delete people.</p></div></li>
             <li><canvas data-icon="scrollbar" width="68" height="60" aria-hidden="true"></canvas><div><h3>Scrollbar</h3><p>Click above or below your arrow. Every rival slides that way, maybe off the page. Gone after 2 minutes.</p></div></li>
             <li><canvas data-icon="spinner" width="68" height="60" aria-hidden="true"></canvas><div><h3>Spinner</h3><p>Click when rivals are inside your circle. They crawl for 3 seconds, so a pop-up is easy to land.</p></div></li>
-            <li><canvas data-icon="blocker" width="68" height="60" aria-hidden="true"></canvas><div><h3>Ad blocker</h3><p>Works by itself: it stops the next window that lands on you. You can still hold a weapon.</p></div></li>
+            <li><canvas data-icon="blocker" width="68" height="60" aria-hidden="true"></canvas><div><h3>Ad blocker</h3><p>Works by itself: it stops the next window that lands on you. The blue ring shows its 10 seconds running out. You can still hold a weapon.</p></div></li>
             <li><canvas data-icon="boost" width="68" height="60" aria-hidden="true"></canvas><div><h3>Close call</h3><p>Not a weapon. Leave a dashed box or a red section at the last moment for a burst of speed.</p></div></li>
           </ul>
           <div class="off" data-panel="websites">
@@ -444,7 +467,7 @@
           </div>
           <ul class="twists off" data-panel="friends">
             <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and push weapons towards or away from the others.</p></li>
-            <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. Votes close when the red warning starts, and a tie keeps the plan.</p></li>
+            <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. The header is never on the ballot: it holds the search bar, the last safe spot. Votes close when the red warning starts.</p></li>
             <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown. The host picks how good the bots are.</p></li>
             <li><h3>Your record</h3><p>Wins, streaks and your longest life are kept in this browser. Every match also earns you a title.</p></li>
           </ul>

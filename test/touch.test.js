@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closeButton, createGame, snapshot } from '../src/rules.js';
-import { TOUCH, liftFor, snapTap, tapWords } from '../src/touch.js';
+import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from '../src/touch.js';
 import { place, player } from './helpers.js';
 
 test('the arrow stays above the fingertip, but can still reach the bottom of the screen', () => {
@@ -50,4 +50,52 @@ test('a tap near an X in reach hits it, but only when it would delete someone', 
 test('advice speaks of taps on a touch screen and leaves names alone', () => {
   assert.equal(tapWords('Click on Clickbert, then click the X.'), 'Tap on Clickbert, then tap the X.');
   assert.equal(tapWords('unless a rival clicks the red X'), 'unless a rival taps the red X');
+});
+
+function trappedNear(meX, extra) {
+  return scene((s) => {
+    s.popups = [{ id: 1, owner: 'a', x: 420, y: 530, w: 220, h: 160, landed: true, ms: 900, trapped: ['b'] }];
+    place(s, 'a', meX, 546);
+    extra?.(s);
+  });
+}
+const X = closeButton({ x: 420, y: 530, w: 220, h: 160 });
+
+test('a finger near a weapon steers onto it, unless there is no room for it', () => {
+  const drop = (type, weapon, shield) => scene((s) => {
+    s.pickups = [{ id: 1, type, x: 800, y: 700 }];
+    Object.assign(player(s, 'a'), { weapon, shield });
+  });
+  const at = { x: 860, y: 740 };
+  const weapon = { x: 800, y: 700 };
+  assert.deepEqual(magnet(drop('popup', null, false), 'a', at, 100), weapon);
+  assert.deepEqual(magnet(drop('popup', null, false), 'a', at, 40), at);
+  assert.deepEqual(magnet(drop('popup', 'popup', false), 'a', at, 100), at);
+  assert.deepEqual(magnet(drop('blocker', 'popup', false), 'a', at, 100), weapon);
+  assert.deepEqual(magnet(drop('blocker', null, true), 'a', at, 100), at);
+});
+
+test('a finger near an X with a rival under it steers onto the X, before any weapon', () => {
+  const at = { x: X.x + 60, y: X.y };
+  const v = trappedNear(900, (s) => { s.pickups = [{ id: 1, type: 'popup', x: at.x, y: at.y }]; });
+  assert.deepEqual(magnet(v, 'a', at, 100), X);
+});
+
+test('an X in reach closes by itself, only when it deletes a rival and this player is free', () => {
+  assert.deepEqual(xInReach(trappedNear(X.x + 40), 'a'), X);
+  assert.equal(xInReach(trappedNear(X.x + 200), 'a'), null);
+  assert.equal(xInReach(trappedNear(X.x + 40, (s) => { s.popups[0].trapped = []; }), 'a'), null);
+  assert.equal(xInReach(trappedNear(X.x - 30, (s) => { Object.assign(s.popups[0], { owner: 'c', trapped: ['a', 'b'] }); }), 'a'), null);
+});
+
+test('the attack button aims at the nearest free rival in range', () => {
+  const armed = (weapon, arrange) => scene((s) => { player(s, 'a').weapon = weapon; arrange?.(s); });
+  assert.equal(aim(armed(null), 'a').ids.length, 0);
+  assert.deepEqual(aim(armed('popup'), 'a'), { weapon: 'popup', ids: ['b'], at: { x: 500, y: 600 } });
+  assert.deepEqual(aim(armed('popup', (s) => place(s, 'c', 300, 500)), 'a').ids, ['c']);
+  assert.equal(aim(armed('popup', (s) => place(s, 'b', 700, 600)), 'a').at, null);
+  assert.deepEqual(aim(armed('spinner', (s) => place(s, 'c', 300, 500)), 'a').ids.sort(), ['b', 'c']);
+  assert.equal(aim(armed('popup', (s) => {
+    s.popups = [{ id: 1, owner: 'c', x: 420, y: 530, w: 220, h: 160, landed: true, ms: 900, trapped: ['b'] }];
+  }), 'a').at, null);
 });

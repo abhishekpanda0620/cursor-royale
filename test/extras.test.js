@@ -91,6 +91,26 @@ test('an ad blocker leaves the hand free, stops one window and is used up', () =
   assert.ok(isTrapped(s, player(s, 'a')));
 });
 
+test('an ad blocker runs out by itself, and another can then be picked up', () => {
+  const s = game();
+  const drop = () => { s.pickups = [{ id: 1, type: 'blocker', x: 300, y: 600 }]; };
+  drop();
+  step(s, {}, 50);
+  assert.equal(snapshot(s).players[0].shieldMs, CONFIG.blocker.lastsMs);
+  run(s, CONFIG.blocker.lastsMs - 50);
+  assert.equal(player(s, 'a').shield, true);
+  run(s, 50);
+  assert.equal(player(s, 'a').shield, false);
+  assert.equal(snapshot(s).players[0].shieldMs, 0);
+  s.popups = [outline()];
+  run(s, 50);
+  assert.ok(isTrapped(s, player(s, 'a')));
+  s.popups = [];
+  drop();
+  step(s, {}, 50);
+  assert.equal(player(s, 'a').shieldMs, CONFIG.blocker.lastsMs);
+});
+
 test('a second ad blocker is left on the page', () => {
   const s = game();
   player(s, 'a').shield = true;
