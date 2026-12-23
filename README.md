@@ -10,7 +10,7 @@ A last-player-standing browser game where every player is a mouse cursor on a we
 
 1. **Grab a weapon.** Run over a yellow circle.
 2. **Trap a rival.** Click on them to drop a pop-up. It holds rivals for 2 seconds, never you.
-3. **Click the red X.** Run up to it before time runs out. Everyone inside is deleted.
+3. **Close the window.** Click it, and your arrow runs to the red X before time runs out. Everyone inside is deleted.
 
 A section of the page is deleted every 30 seconds, after a 5 second warning. The order, and the last safe spot, are different every match. A match lasts 3 minutes 20 seconds at most.
 
@@ -18,7 +18,7 @@ A section of the page is deleted every 30 seconds, after a 5 second warning. The
 |---|---|---|
 | Move | Move the mouse | Put a finger on the page, the arrow runs to it |
 | Attack | Click | Tap a rival, or use the big button, which aims for you |
-| Close the red X | Click it | Tap anywhere on the window |
+| Close a window | Click anywhere on it | Tap anywhere on it |
 
 ### Weapons
 

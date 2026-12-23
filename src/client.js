@@ -33,7 +33,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const mouse = { x: W / 2, y: H / 2, moved: false };
 let touched = false; // the last input was a finger
 let finger = null; // the steering finger: { id, x, y, clientX, clientY, at, moved }
-let chase = null; // the id of the window that was tapped: the arrow runs to its X
+let chase = null; // the id of the window that was clicked or tapped: the arrow runs to its X
 let goal = null; // where the finger last pointed, in the world
 let here = { x: W / 2, y: H / 2 }; // where this player's arrow was last drawn
 let demo = null; // a bots-only match shown behind the start screen and lobby
@@ -131,13 +131,13 @@ function onlineSession(match) {
 }
 
 function target(s) {
+  const chased = chase && s.cur.popups.find((w) => w.id === chase);
+  if (chased) {
+    goal = closeButton(chased);
+    return goal;
+  }
+  chase = null;
   if (touched) {
-    const chased = chase && s.cur.popups.find((w) => w.id === chase);
-    if (chased) {
-      goal = closeButton(chased);
-      return goal;
-    }
-    chase = null;
     if (finger && (finger.moved || performance.now() - finger.at > TOUCH.holdMs)) {
       const at = toWorld({ clientX: finger.clientX, clientY: finger.clientY - liftFor(finger.clientY, innerHeight) });
       const under = windowAt(s.cur, s.me, [toWorld(finger), at]);
@@ -388,11 +388,11 @@ function asDrawn(s) {
   return { ...s.cur, players: s.cur.players.map((p) => (p.id === s.me && p.alive && !s.cur.over ? { ...p, ...here } : p)) };
 }
 
-/** On a touch screen, reaching the X is enough: it closes without a tap. */
+/** A clicked window closes when the arrow reaches its X. On a touch screen reaching any X is enough. */
 let closedAt = 0;
 function closeNearX(s, now) {
-  if (!touched || s.cur.over || now - closedAt < 200) return;
-  const x = xInReach(asDrawn(s), s.me);
+  if ((!touched && !chase) || s.cur.over || now - closedAt < 200) return;
+  const x = xInReach(asDrawn(s), s.me, touched ? null : chase);
   if (!x) return;
   closedAt = now;
   fire(x, true);
@@ -456,7 +456,9 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   touched = false;
   Object.assign(mouse, toWorld(e), { moved: true });
-  if (e.button === 0 && session) fire(mouse);
+  if (e.button !== 0 || !session) return;
+  chase = windowAt(session.cur, session.me, [mouse])?.id ?? null;
+  if (!chase) fire(mouse);
 });
 for (const type of ['pointerup', 'pointercancel']) {
   addEventListener(type, (e) => {

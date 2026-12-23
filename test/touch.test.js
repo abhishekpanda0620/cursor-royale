@@ -108,7 +108,14 @@ test('a window is left alone when it holds no rival, has not landed, or this pla
 });
 
 test('on a touch screen the advice is to tap the window', () => {
-  assert.equal(tapWords('Bo is trapped. Run to the red X and click it!'), 'Bo is trapped. Tap the window!');
+  assert.equal(tapWords('Bo is trapped. Click the window!'), 'Bo is trapped. Tap the window!');
+});
+
+test('only the window that was clicked closes by itself for a mouse', () => {
+  const v = trappedNear(X.x + 40);
+  assert.deepEqual(xInReach(v, 'a', 1), X);
+  assert.equal(xInReach(v, 'a', 2), null);
+  assert.equal(xInReach(trappedNear(X.x + 200), 'a', 1), null);
 });
 
 test('the attack button aims at the nearest free rival in range', () => {

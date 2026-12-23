@@ -1,6 +1,6 @@
 {
   "name": "cursor-royale",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "Last-player-standing browser game set on a shrinking news page",
   "private": true,
   "type": "module",

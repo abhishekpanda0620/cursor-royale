@@ -34,16 +34,16 @@ test('with a scrollbar, it explains both directions', () => {
   assert.match(see((s) => { player(s, 'a').weapon = 'scrollbar'; }).text, /above.*below/i);
 });
 
-test('a trapped rival comes before using a weapon, and names the X', () => {
+test('a trapped rival comes before using a weapon, and says to click the window', () => {
   const far = see((s) => { player(s, 'a').weapon = 'popup'; s.popups.push(win(800, 520, true, ['b'])); });
   assert.equal(far.tone, 'act');
-  assert.match(far.text, /Bob.*red X/);
+  assert.match(far.text, /Bob.*Click the window/);
   const near = see((s) => {
     s.popups.push(win(800, 520, true, ['b']));
     const x = closeButton(s.popups[0]);
     place(s, 'a', x.x + 50, x.y);
   });
-  assert.match(near.text, /^Click the red X/);
+  assert.match(near.text, /Bob.*Click the window/);
 });
 
 test('danger comes before chances, and each danger has its own advice', () => {

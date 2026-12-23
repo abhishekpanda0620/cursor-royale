@@ -62,12 +62,13 @@ export function magnet(view, meId, at, reach) {
   return goal ? { x: goal.x, y: goal.y } : at;
 }
 
-/** The X to close right now, without waiting for a tap, or null. */
-export function xInReach(view, meId) {
+/** The X to close right now, without waiting for a click, or null. `only` is the id of the one window that counts. */
+export function xInReach(view, meId, only = null) {
   const me = byId(view, meId);
   if (!me?.alive || me.trapped) return null;
   // A little less than the real reach, because online the arrow has moved on since.
-  return nearest(openXs(view, meId).filter((c) => dist(c, me) <= CONFIG.popup.closeReach * 0.85), me) ?? null;
+  const open = only === null ? view : { ...view, popups: view.popups.filter((w) => w.id === only) };
+  return nearest(openXs(open, meId).filter((c) => dist(c, me) <= CONFIG.popup.closeReach * 0.85), me) ?? null;
 }
 
 /** What the attack button would do: who it hits, and where to click for it. */
@@ -88,6 +89,5 @@ export function liftFor(y, bottom) {
 }
 
 export const tapWords = (words) => words
-  .replace('Run to the red X and click it!', 'Tap the window!')
   .replace(/\bClick(s?)\b/g, 'Tap$1')
   .replace(/\bclick(s?)\b/g, 'tap$1');

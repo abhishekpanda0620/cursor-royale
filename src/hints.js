@@ -64,7 +64,7 @@ export function hint(view, meId, nameOf) {
   }
 
   // Dangers first.
-  if (me.trapped) return say('danger', 'You are trapped! It lets go after 2 seconds, unless a rival clicks the red X.');
+  if (me.trapped) return say('danger', 'You are trapped! It lets go after 2 seconds, unless a rival closes the window.');
   const flashing = flashingSection(view);
   const inLastSpot = flashing === orderOf(view).at(-1) && contains(lastSpot(view), me.x, me.y);
   if (flashing && contains(CONFIG.sections[flashing], me.x, me.y) && !inLastSpot) {
@@ -82,8 +82,7 @@ export function hint(view, meId, nameOf) {
   const target = bestTarget(view, me);
   if (target) {
     const name = nameOf(target.rival.id);
-    if (dist(target.x, me) <= CONFIG.popup.closeReach) return say('act', `Click the red X now to delete ${name}!`);
-    return say('act', `${name} is trapped. Run to the red X and click it!`);
+    return say('act', `${name} is trapped. Click the window!`);
   }
   if (me.weapon === 'popup') {
     const near = view.players
