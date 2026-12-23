@@ -28,3 +28,18 @@ test('a file the browser already has is not sent again, and an old copy is', asy
   assert.deepEqual(await ask(`W/${etag}`), [304, false]); // a proxy that compresses adds the W/
   assert.deepEqual(await ask('"old"'), [200, true]);
 });
+
+test('a shared link has a title, a text and a picture that loads', async (t) => {
+  const game = createGameServer();
+  const base = `http://127.0.0.1:${await game.listen(0)}`;
+  t.after(() => game.close());
+  const page = await (await fetch(base)).text();
+  const tag = (name) => page.match(new RegExp(`<meta property="og:${name}" content="([^"]+)">`))?.[1];
+  assert.ok(tag('title') && tag('description') && tag('url'));
+  const picture = new URL(tag('image')); // must be a full address, sites do not accept a short one
+  const res = await fetch(base + picture.pathname);
+  assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/jpeg']);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  assert.equal(bytes.readUInt16BE(0), 0xffd8);
+  assert.ok(bytes.length < 1_000_000);
+});

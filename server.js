@@ -16,6 +16,7 @@ const JS = 'text/javascript; charset=utf-8';
 const FILES = new Map([
   ['/', ['index.html', HTML]],
   ['/index.html', ['index.html', HTML]],
+  ['/preview.jpg', ['docs/preview.jpg', 'image/jpeg']], // shown when the link is shared
   ['/src/rules.js', ['src/rules.js', JS]],
   ['/src/bots.js', ['src/bots.js', JS]],
   ['/src/paint.js', ['src/paint.js', JS]],
