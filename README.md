@@ -44,8 +44,9 @@ Each match is on another website with its own twist:
 ### Bots, rooms and ghosts
 
 - Play alone against 5 bots: easy, normal or hard.
-- Create a room and share its link to play with 2 to 8 people. Bots fill a room up to 6 players.
+- Create a room and share its 6 character code or its link to play with 2 to 8 people. Bots fill a room up to 6 players.
 - Rooms play best of 5 rounds. The host starts each round and picks the bot level.
+- The top bar shows which weapon drops next, but not where or when.
 - Deleted players become ghosts. They push weapons around and vote on what is deleted next.
 - Wins, streaks and titles are kept in your browser. There are no accounts.
 

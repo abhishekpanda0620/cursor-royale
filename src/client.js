@@ -1,5 +1,5 @@
 import {
-  CONFIG, clamp, closeButton, createGame, flashingSection, lastSpot, orderOf, pageRects, random, snapshot,
+  CODE_LENGTH, CONFIG, clamp, closeButton, createGame, flashingSection, lastSpot, orderOf, pageRects, random, readCode, snapshot,
   sofas, step, voteChoices,
 } from './rules.js';
 import {
@@ -11,7 +11,7 @@ import { bestTarget, hint } from './hints.js';
 import { createClock, createLead } from './lead.js';
 import { isMuted, setMuted, sound } from './sound.js';
 import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from './touch.js';
-import { ORDINAL, readStats, record, standings, titleFor } from './stats.js';
+import { ORDINAL, nameList, readStats, record, standings, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -204,7 +204,10 @@ function react(s, e, now) {
     saveResult(s);
   } else if (e.by === s.me) {
     shake = { start: now, power: 10 };
-    callOut(`Deleted ${nameOf(s, e.id)}!`, s.people[s.me].colour, now);
+    // Several at once, or in quick succession, share one line.
+    const names = shout?.names && now - shout.start < shout.ms ? [...shout.names, nameOf(s, e.id)] : [nameOf(s, e.id)];
+    callOut(`Deleted ${nameList(names)}!`, s.people[s.me].colour, now, 1500 + 400 * (names.length - 1));
+    shout.names = names;
     sound('knockout', matchResult(s).kills);
   } else if (left === 2 && s.cur.players.find((p) => p.id === s.me).alive) {
     callOut('Final two', INK, now);
@@ -226,7 +229,7 @@ function addFeed(s, e) {
   add(e.by ? how[e.cause] : e.cause === 'swatted' ? 'The cat swatted' : 'The page took');
   add(nameOf(s, e.id), s.people[e.id].colour);
   $('feed').append(line);
-  while ($('feed').children.length > 4) $('feed').firstChild.remove();
+  while ($('feed').children.length > 6) $('feed').firstChild.remove();
   setTimeout(() => line.remove(), 5000);
 }
 
@@ -244,6 +247,7 @@ function showPointer(colour) {
 }
 
 function play(next) {
+  leaving = 0;
   session = next;
   finger = null;
   goal = null;
@@ -464,6 +468,7 @@ function show(id) {
   $('exit').hidden = true;
   $('weapon').hidden = !session;
   $('left').hidden = !session;
+  if (!session) $('coming').hidden = true;
   $('lag').hidden = true;
   if (session) return;
   showHint(IDLE_HINT[id] ?? '');
@@ -477,15 +482,62 @@ const myName = () => $('name').value.trim().slice(0, CONFIG.match.maxName) || 'P
 
 $('startForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (e.submitter?.id === 'joinRoom' && linkedRoom()) {
+  // Enter in the code box presses the form's first button, so the box itself decides.
+  if (e.submitter?.id === 'joinCode' || document.activeElement === $('code')) {
+    joinTyped();
+  } else if (e.submitter?.id === 'joinRoom' && linkedRoom()) {
     enterRoom({ t: 'join', room: linkedRoom(), name: myName() });
   } else {
     play(offlineSession(myName()));
   }
 });
+$('haveCode').addEventListener('click', () => {
+  askForCode(true);
+  $('code').focus();
+});
+$('noCode').addEventListener('click', () => {
+  askForCode(false);
+  $('haveCode').focus();
+});
+
+/** Swaps the room buttons for a box to type a code in, or back. */
+function askForCode(on) {
+  const { offsetHeight } = $('haveCode');
+  if (on && offsetHeight) $('byCode').style.setProperty('--button', `${offsetHeight}px`);
+  $('byCode').hidden = !on;
+  $('createRoom').hidden = on;
+  $('haveCode').hidden = on;
+  tell('');
+}
+
+function joinTyped() {
+  const room = readCode($('code').value);
+  if (room) {
+    enterRoom({ t: 'join', room, name: myName() });
+    return;
+  }
+  $('code').select();
+  tell(`A room code has ${CODE_LENGTH} letters and numbers. The host sees it.`);
+}
+
+function tell(notice) {
+  $('roomHelp').hidden = Boolean(notice); // the notice takes its place, so the window keeps its size
+  $('notice').textContent = notice;
+  $('notice').hidden = !notice;
+  if (notice) $('notice').scrollIntoView({ block: 'nearest' }); // it can be below the fold on a phone
+}
+
 $('createRoom').addEventListener('click', () => enterRoom({ t: 'create', name: myName(), level: savedLevel() }));
 $('quit').addEventListener('click', () => play(offlineSession(myName())));
-$('exit').addEventListener('click', leaveRoom);
+$('exit').addEventListener('click', () => {
+  const me = session?.cur.players.find((p) => p.id === session.me);
+  if (me?.alive && !session.cur.over && !leaving) { // still playing: ask once more
+    leaving = performance.now();
+    hudFor = null;
+    return;
+  }
+  leaveRoom();
+});
 $('again').addEventListener('click', () => {
   if (online) sendOnline({ t: 'start' });
   else play(offlineSession(myName()));
@@ -493,6 +545,9 @@ $('again').addEventListener('click', () => {
 $('startMatch').addEventListener('click', () => sendOnline({ t: 'start' }));
 $('menu').addEventListener('click', leaveRoom);
 $('leave').addEventListener('click', leaveRoom);
+
+const SURE_MS = 3000;
+let leaving = 0; // when a living player first pressed Leave
 
 /** Back to the start screen, giving up the place in a room if there is one. */
 function leaveRoom() {
@@ -523,13 +578,13 @@ function goHome(notice = '') {
   session = null;
   const invited = Boolean(linkedRoom());
   $('joinRoom').hidden = !invited;
-  $('createRoom').hidden = invited;
+  askForCode(!invited && $('code').value !== '' && Boolean(notice)); // still there to correct
+  if (invited) for (const id of ['createRoom', 'haveCode']) $(id).hidden = true;
   $('roomHelp').textContent = invited
     ? 'You were invited to a room. Join it to play against whoever sent you the link.'
-    : 'A room gives you a link, so up to 7 friends can join.';
+    : 'A room gives you a code and a link, so up to 7 friends can join.';
   $('playBots').classList.toggle('primary', !invited);
-  $('notice').textContent = notice;
-  $('notice').hidden = !notice;
+  tell(notice);
   showStats();
   showLevel(savedLevel(), true);
   show('start');
@@ -604,6 +659,8 @@ const RECEIVE = {
     sessionStorage.setItem(seatKey(msg.room), msg.token);
     history.replaceState(null, '', `?room=${encodeURIComponent(msg.room)}`);
     $('link').value = location.href;
+    $('roomCode').textContent = msg.room;
+    $('code').value = '';
   },
   room(msg) {
     const { host, members, playing, series, level } = msg;
@@ -812,14 +869,14 @@ function showAddress(path = '', when = '') {
 
 const SLOW_MS = 200; // a round trip that players notice
 
-let heldShown;
-function drawHeld(type) {
-  if (type === heldShown) return;
-  heldShown = type;
-  const g = $('weaponIcon').getContext('2d');
+const iconShown = {};
+function showIcon(id, type) {
+  if (type === iconShown[id]) return;
+  iconShown[id] = type;
+  const g = $(id).getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, 68, 60);
-  $('weaponIcon').hidden = !type;
+  $(id).hidden = !type;
   if (type) drawOn(g, () => drawIcon(type, 34, 30, 1.4));
 }
 
@@ -974,7 +1031,13 @@ function updateHud(s) {
   const me = s.cur.players.find((p) => p.id === s.me);
   const next = nextRemoval(s.cur);
   setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ` + ad blocker ${Math.ceil(me.shieldMs / 1000)}s` : ''));
-  drawHeld(me.weapon);
+  showIcon('weaponIcon', me.weapon);
+  const coming = s.cur.over ? null : s.cur.next;
+  $('coming').hidden = !coming;
+  if (coming) {
+    showIcon('comingIcon', coming);
+    setText('comingName', WEAPONS[coming]);
+  }
   $('weapon').hidden = !me.alive;
   const now = hint(asDrawn(s), s.me, (id) => nameOf(s, id));
   s.tone = now.tone;
@@ -986,14 +1049,18 @@ function updateHud(s) {
   drawRoster(s, alive);
   const delay = s.clock?.delay() ?? null;
   $('lag').hidden = delay === null;
-  if (delay !== null) setText('lag', `Delay ${Math.round(delay / 10) * 10} ms`);
+  if (delay !== null) setText('lagMs', `${Math.round(delay / 10) * 10} ms`);
   $('lag').classList.toggle('slow', delay > SLOW_MS);
   $('loading').style.transform = `scaleX(${clamp(1 - next.left / next.total, 0, 1)})`;
   $('address').classList.toggle('warn', next.left <= CONFIG.flashMs);
   const watching = !me.alive && $('results').hidden;
   $('quit').hidden = !watching || Boolean(s.online);
-  $('exit').hidden = !watching;
-  setText('exit', s.online ? 'Leave room' : 'Back to start');
+  $('exit').hidden = !$('results').hidden;
+  if (leaving && performance.now() - leaving > SURE_MS) leaving = 0;
+  setText('exitText', leaving ? 'Really leave?' : watching && !s.online ? 'Back to start' : s.online ? 'Leave room' : 'Leave');
+  $('exit').classList.toggle('sure', Boolean(leaving));
+  $('left').classList.toggle('squeezed', Boolean(leaving));
+  $('exit').classList.toggle('brief', me.alive && !leaving);
   const second = Math.ceil(next.left / 1000);
   if (me.alive && !s.cur.over && next.left <= CONFIG.flashMs && second !== s.ticked) sound('tick', second);
   s.ticked = second;
@@ -1822,7 +1889,10 @@ function drawAim(me) {
 const LASTS = { land: 350, close: 300, out: 900, scroll: 450, remove: 2000, pickup: 400, tap: 260, confetti: 9000, slow: 500, block: 500, closeCall: 700, swat: 450 };
 
 function addEffect(s, e, now) {
-  effects.push({ ...e, start: now, colour: s.people[e.id]?.colour, name: s.people[e.id]?.name });
+  // Labels of players deleted side by side go one above the other.
+  const row = e.type === 'out'
+    ? effects.filter((o) => o.type === 'out' && now - o.start < 400 && Math.hypot(o.x - e.x, o.y - e.y) < 260).length : 0;
+  effects.push({ ...e, row, start: now, colour: s.people[e.id]?.colour, name: s.people[e.id]?.name });
 }
 
 function effect(type, e, t) {
@@ -1932,7 +2002,7 @@ const EFFECTS = {
         box(ctx, e.x + 8 + Math.cos(angle) * r, e.y + 16 + Math.sin(angle) * r + 50 * t * t, 11, 11, e.colour);
       }
     }
-    const y = clamp(e.y - 14 - 30 * t, 24, H - 10);
+    const y = clamp(e.y - 14 - 30 * t - (e.row ?? 0) * 28, 24 + (e.row ?? 0) * 28, H - 10);
     const x = clamp(e.x, 130, W - 130);
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#ffffff';

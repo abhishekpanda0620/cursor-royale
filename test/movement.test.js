@@ -11,13 +11,13 @@ test('a new game puts every player alive on the page, at different spots', () =>
   assert.equal(new Set(s.players.map((p) => `${p.x},${p.y}`)).size, ids.length);
 });
 
-test('arrows chase the mouse at no more than 900 px/s', () => {
+test('arrows chase the mouse at no more than the speed cap', () => {
   const s = createGame(1, ['a', 'b']);
   place(s, 'a', 200, 500);
   step(s, { a: { x: 1500, y: 500 } }, 50);
-  assert.equal(player(s, 'a').x, 245);
-  run(s, 950, { a: { x: 1500, y: 500 } });
-  assert.ok(Math.abs(player(s, 'a').x - 1100) < 1e-6);
+  assert.equal(player(s, 'a').x, 200 + CONFIG.maxSpeed / 20);
+  run(s, 450, { a: { x: 1500, y: 500 } });
+  assert.ok(Math.abs(player(s, 'a').x - (200 + CONFIG.maxSpeed / 2)) < 1e-6);
 });
 
 test('the speed cap also applies diagonally', () => {
@@ -25,7 +25,7 @@ test('the speed cap also applies diagonally', () => {
   place(s, 'a', 200, 500);
   step(s, { a: { x: 1200, y: 900 } }, 50);
   const p = player(s, 'a');
-  assert.ok(Math.abs(Math.hypot(p.x - 200, p.y - 500) - 45) < 1e-6);
+  assert.ok(Math.abs(Math.hypot(p.x - 200, p.y - 500) - CONFIG.maxSpeed / 20) < 1e-6);
 });
 
 test('an arrow stops exactly on a nearby mouse position', () => {

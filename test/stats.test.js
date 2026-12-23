@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY, readStats, record, titleFor, standings } from '../src/stats.js';
+import { EMPTY, nameList, readStats, record, titleFor, standings } from '../src/stats.js';
 
 const match = (more) => ({ won: false, kills: 0, scrolled: 0, closeCalls: 0, survivedMs: 60000, cause: 'deleted', ...more });
 
@@ -45,4 +45,10 @@ test('time spent as a ghost does not improve a place', () => {
   const haunting = standings([{ ...out, ghost: true }, rival], 90000);
   assert.deepEqual(haunting.map((r) => [r.id, r.place]), plain.map((r) => [r.id, r.place]));
   assert.equal(haunting[1].lastedMs, 30000);
+});
+
+test('everyone deleted at once is named', () => {
+  assert.equal(nameList(['Tabitha']), 'Tabitha');
+  assert.equal(nameList(['Tabitha', 'Cookie']), 'Tabitha and Cookie');
+  assert.equal(nameList(['Tabitha', 'Cookie', 'Captcha']), 'Tabitha, Cookie and Captcha');
 });

@@ -4,7 +4,7 @@
 export const CONFIG = {
   stepMs: 50,
   world: { w: 1600, h: 1000 },
-  maxSpeed: 900, // px per second
+  maxSpeed: 1400, // px per second
 
   sections: {
     header: { x: 0, y: 0, w: 1600, h: 120 },
@@ -65,12 +65,12 @@ export const CONFIG = {
     ],
   },
   sofas: { w: 250, h: 100, lanes: [{ y: 240, speed: 260 }, { y: 640, speed: -260 }] },
-  gravity: { pull: 6, driftMs: 250 }, // how hard arrows home in, how slowly they turn
+  gravity: { pull: 6, driftMs: 130 }, // how hard arrows home in, how slowly they turn
   cat: { startMs: 6000, everyMs: 5000, warnMs: 900, radius: 115, stopMs: 120000 },
   news: { everyMs: 15000, count: 3 },
 
   bot: {
-    speed: 0.5, // share of maxSpeed that bots use
+    speed: 0.32, // share of maxSpeed that bots use
     reactionMs: [250, 500], // how old the picture is that a bot acts on
     thinkMs: [120, 340], // time between decisions
     aimError: 125, // px, furthest a pop-up lands from where the bot meant
@@ -85,12 +85,12 @@ export const CONFIG = {
   // What each level changes in the numbers above, which are the normal level.
   botLevels: {
     easy: {
-      speed: 0.4, reactionMs: [400, 500], thinkMs: [250, 550], aimError: 160,
+      speed: 0.26, reactionMs: [400, 500], thinkMs: [250, 550], aimError: 160,
       closeAimError: 55, clickGapMs: 900, dodgeChance: 0.1, closeRange: 230,
     },
     normal: {},
     hard: {
-      speed: 0.6, reactionMs: [250, 350], thinkMs: [80, 200], aimError: 80,
+      speed: 0.385, reactionMs: [250, 350], thinkMs: [80, 200], aimError: 80,
       closeAimError: 24, clickGapMs: 350, dodgeChance: 0.6, closeRange: 420,
     },
   },
@@ -113,6 +113,17 @@ export function random(holder) {
   t = Math.imul(t ^ (t >>> 15), t | 1);
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/** Letters and digits of a room code, without the ones that look alike (0 and O, 1 and I). */
+export const CODE_LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const CODE_LENGTH = 6;
+
+/** The room code in what somebody typed or pasted, which may be the whole link, or null. */
+export function readCode(typed) {
+  if (typeof typed !== 'string') return null;
+  const code = (typed.match(/[?&]room=([^&#]*)/)?.[1] ?? typed).replace(/[\s-]/g, '').toUpperCase();
+  return code.length === CODE_LENGTH && [...code].every((c) => CODE_LETTERS.includes(c)) ? code : null;
 }
 
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -139,6 +150,7 @@ export function createGame(seed, playerIds, { twist = null, extras = false, shuf
     players: [],
     pickups: [], // { id, type, x, y }
     pickupTimer: CONFIG.firstPickupMs,
+    next: null, // the kind of weapon that drops when the timer ends
     popups: [], // { id, owner, x, y, w, h, landed, ms, trapped }
     nextId: 1,
     events: [], // what happened in the latest step, for effects and messages
@@ -617,8 +629,9 @@ function randomSpot(state) {
   };
 }
 
-function newPickup(state) {
-  const { startMs, stopMs } = CONFIG.scrollbar;
+const scrollbarsAt = (time) => time >= CONFIG.scrollbar.startMs && time < CONFIG.scrollbar.stopMs;
+
+function randomWeapon(state, at = state.time) {
   const roll = random(state);
   let type = 'scrollbar';
   if (state.extras) {
@@ -631,8 +644,19 @@ function newPickup(state) {
       }
     }
   } else if (roll < CONFIG.popupChance) type = 'popup';
-  if (type === 'scrollbar' && (state.time < startMs || state.time >= stopMs)) type = 'popup';
+  return type === 'scrollbar' && !scrollbarsAt(at) ? 'popup' : type;
+}
+
+function newPickup(state, type = randomWeapon(state)) {
   state.pickups.push({ id: state.nextId++, type, ...randomSpot(state) });
+}
+
+/** Picks the kind of the next drop ahead of time, so that the top bar can name it. */
+function planDrop(state) {
+  if (!Number.isFinite(state.pickupTimer)) return;
+  const at = state.time + Math.max(0, state.pickupTimer);
+  state.next ??= randomWeapon(state, at);
+  if (state.next === 'scrollbar' && !scrollbarsAt(at)) state.next = 'popup';
 }
 
 /** The news site's twist: several weapons at once, at fixed times. */
@@ -663,10 +687,13 @@ function updatePickups(state, dtMs) {
   });
 
   state.pickupTimer -= dtMs;
+  planDrop(state);
   if (state.pickupTimer > 0) return;
   state.pickupTimer += CONFIG.pickupIntervalMs;
   if (state.pickups.length >= CONFIG.maxPickups || !pageRects(state).length) return;
-  newPickup(state);
+  newPickup(state, state.next);
+  state.next = null;
+  planDrop(state);
 }
 
 function checkWinner(state) {
@@ -766,6 +793,7 @@ export function snapshot(state) {
       outCause: p.outCause,
     })),
     pickups: state.pickups.map((k) => ({ ...k, x: round(k.x), y: round(k.y) })),
+    next: state.next, // the kind only: where and when stay secret
     popups: state.popups.map(({ trapped, near, ...w }) => ({ ...w, x: round(w.x), y: round(w.y) })),
     events: state.events,
   };

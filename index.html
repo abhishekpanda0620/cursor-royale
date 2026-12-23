@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#e9edf2">
 <title>Cursor Royale</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230b6b5c'/%3E%3Cpath d='M20 21v33l8-6 5 11 8-4-5-11h10z' fill='%23fff' stroke='%23141a23' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M12 20 9 5l8 6 6-8 6 8 8-6-3 15z' fill='%23f4b731' stroke='%23141a23' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%232457d6' d='M0 0h16v1h-16zM0 1h3v1h-3zM5 1h11v1h-11zM0 2h3v1h-3zM6 2h10v1h-10zM0 3h3v1h-3zM7 3h9v1h-9zM0 4h3v1h-3zM8 4h8v1h-8zM0 5h3v1h-3zM9 5h7v1h-7zM0 6h3v1h-3zM10 6h6v1h-6zM0 7h3v1h-3zM11 7h5v1h-5zM0 8h3v1h-3zM12 8h3v1h-3zM0 9h3v1h-3zM12 9h2v1h-2zM0 10h3v1h-3zM10 10h3v1h-3zM0 11h3v1h-3zM6 11h1v1h-1zM11 11h1v1h-1zM0 12h3v1h-3zM5 12h2v1h-2zM11 12h1v1h-1zM0 13h8v1h-8zM10 13h1v1h-1zM0 14h10v1h-10zM0 15h9v1h-9z'/%3E%3Cpath fill='%23141a23' d='M3 1h2v1h-2zM3 2h1v1h-1zM5 2h1v1h-1zM3 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM7 4h1v1h-1zM3 5h1v1h-1zM8 5h1v1h-1zM3 6h1v1h-1zM9 6h1v1h-1zM3 7h1v1h-1zM10 7h1v1h-1zM3 8h1v1h-1zM11 8h1v1h-1zM3 9h1v1h-1zM8 9h4v1h-4zM3 10h1v1h-1zM6 10h1v1h-1zM9 10h1v1h-1zM3 11h1v1h-1zM5 11h1v1h-1zM7 11h1v1h-1zM10 11h1v1h-1zM3 12h2v1h-2zM7 12h1v1h-1zM10 12h1v1h-1zM8 13h2v1h-2z'/%3E%3Cpath fill='%23fff' d='M4 2h1v1h-1zM4 3h2v1h-2zM4 4h3v1h-3zM4 5h4v1h-4zM4 6h5v1h-5zM4 7h6v1h-6zM4 8h7v1h-7zM4 9h4v1h-4zM4 10h2v1h-2zM7 10h2v1h-2zM4 11h1v1h-1zM8 11h2v1h-2zM8 12h2v1h-2z'/%3E%3Cpath fill='%23d92d3a' d='M15 9h1v1h-1zM13 11h1v1h-1zM15 12h1v1h-1zM12 13h1v1h-1zM15 14h1v1h-1zM11 15h1v1h-1zM13 15h1v1h-1z'/%3E%3C/svg%3E">
 <style>
   :root {
     --ink: #141a23;
@@ -42,6 +42,10 @@
   }
   .chip { display: flex; align-items: center; gap: 9px; padding: 0 16px; }
   #weapon { border-right: 2px solid var(--ink); font-weight: bold; }
+  #coming { border-left: 2px solid var(--ink); }
+  #coming small { color: var(--muted); font-size: 14px; }
+  #comingName { min-width: 74px; }
+  #lag b { font-weight: inherit; }
   #left, #lag { border-left: 2px solid var(--ink); }
   #lag { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   #lag.slow { color: #b3202c; font-weight: bold; }
@@ -88,7 +92,7 @@
   @keyframes nudge { from { transform: translateY(-9px); opacity: 0; } }
   #hint.danger::before { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0 16 15H0zM7 5v5h2V5zM7 11.500v2h2v-2z'/%3E%3C/svg%3E"); }
 
-  #weapon canvas { width: 34px; height: 30px; }
+  #weapon canvas, #coming canvas { width: 34px; height: 30px; }
   #roster { display: flex; gap: 5px; }
   #roster span { width: 13px; height: 20px; clip-path: var(--arrow); }
   #roster .out { background: #cfd6dc !important; }
@@ -219,7 +223,9 @@
   .pitch .goal { margin-bottom: 14px; font-size: 17px; line-height: 1.35; }
   #roomHelp { margin: 12px 0 0; }
   .pitch button { width: 100%; }
-  .pitch .notice { padding: 10px 12px; background: #fff6dc; color: var(--ink); }
+  #under { min-height: 3em; margin-top: 14px; font-size: 15px; line-height: 1.4; }
+  #under p { margin: 0; }
+  .pitch .notice { color: #b3121d; font-weight: bold; }
   .guide { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; padding: 22px 24px; border-left: 2px solid var(--ink); background: #f3f5f8; }
   .guide h2 { margin: 0 0 10px; font-size: 20px; }
   .guide ul + h2 { margin-top: 22px; }
@@ -273,6 +279,17 @@
   .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
   /* On a short screen the list scrolls and the buttons stay in reach. */
   .content .actions { position: sticky; bottom: -12px; margin: 8px -26px -24px; padding: 10px 26px 20px; background: #fff; }
+  #startForm .actions { display: grid; grid-template-columns: 1fr 1fr; }
+  #startForm .actions .primary, #byCode { grid-column: 1 / -1; }
+  #startForm .actions button { padding-left: 8px; padding-right: 8px; }
+  #byCode { display: flex; gap: 8px; }
+  #byCode input { flex: 1; min-width: 0; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; }
+  #byCode input::placeholder { font-weight: normal; letter-spacing: 0; text-transform: none; }
+  #byCode button { flex: none; width: auto; padding-left: 16px; padding-right: 16px; }
+  #byCode { height: var(--button, auto); }
+  #byCode > * { height: 100%; box-sizing: border-box; }
+  #codeLine { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; padding: 6px 14px; border: 2px dashed var(--ink); }
+  #roomCode { font: 800 32px/1.2 ui-monospace, Consolas, Menlo, "Ubuntu Mono", "DejaVu Sans Mono", monospace; letter-spacing: 0.14em; user-select: all; -webkit-user-select: all; }
   .copy { display: flex; gap: 10px; margin-bottom: 14px; }
   .copy button { flex: none; }
   .notice { margin: 14px 0 0; color: var(--muted); }
@@ -296,7 +313,9 @@
   #hud button:hover { background: var(--marigold); filter: none; }
   #hud button:active { transform: none; }
   #hud button:focus-visible { outline-offset: -5px; }
-  #hud svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
+  #exit { display: flex; align-items: center; gap: 8px; }
+  #hud #exit.sure { background: var(--alarm); color: #fff; }
+  #hud svg { flex: none; display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
   #hud .solid { fill: currentColor; stroke: none; }
   #sound[aria-pressed="true"] .off, #sound[aria-pressed="false"] .on { display: none; }
   :focus-visible { outline: 3px solid #2457d6; outline-offset: 2px; }
@@ -350,7 +369,7 @@
     .pitch .goal { margin-bottom: 10px; font-size: 16px; line-height: 1.35; }
     .pitch p { font-size: 14px; line-height: 1.4; }
     .pitch .actions { gap: 8px; margin-top: 12px; }
-    .pitch .levels, .pitch #roomHelp, .pitch #record { margin-top: 10px; }
+    .pitch .levels, .pitch #under, .pitch #record { margin-top: 10px; }
     .pitch #record { padding-top: 8px; }
   }
   @media (max-height: 800px) and (min-width: 861px) {
@@ -382,7 +401,9 @@
     #when { font-size: 13px; }
     #countdown { min-width: 38px; font-size: 19px; }
     #roster { display: none; }
-    #weapon canvas { width: 25px; height: 22px; }
+    #weapon canvas, #coming canvas { width: 25px; height: 22px; }
+    #comingName { position: absolute; width: 1px; height: 1px; min-width: 0; overflow: hidden; clip-path: inset(50%); } /* the picture is enough */
+    #exit.brief span, #left.squeezed { display: none; }
     #hud button { padding: 0 13px; font-size: 13px; }
     #hint { --stripes: 14px; height: 30px; gap: 8px; padding: 0 10px; font-size: 14px; }
     #hint:not(:empty)::before { width: 15px; height: 15px; }
@@ -416,7 +437,12 @@
     #hud { justify-content: flex-end; flex-wrap: wrap; align-content: stretch; height: 82px; }
     #address { flex-basis: 100%; order: -1; border-bottom: 2px solid var(--ink); }
     #hud button, .chip { min-height: 38px; }
-    #left { margin-right: auto; }
+    #weapon, #coming { margin-right: auto; }
+    body.phone #weapon { display: none; } /* the fire button shows it */
+    body.phone #coming { border-left: 0; border-right: 2px solid var(--ink); }
+    #left { display: none; }
+    #hud .chip { padding-left: 9px; padding-right: 9px; }
+    #lag b { display: none; } /* the list of players is right below */
     #hint { height: 54px; }
   }
   /* A phone on its side: everything needed to start fits without scrolling. */
@@ -436,7 +462,13 @@
     #logo { max-width: 140px; }
     .pitch input { padding: 5px 10px; }
     .pitch .levels, .pitch .actions { margin-top: 8px; }
-    .pitch .actions button { padding: 7px 8px; font-size: 15px; }
+    .pitch .actions button { padding: 7px 6px; font-size: 14px; }
+    #startForm .actions { grid-template-columns: 1.3fr 1fr 1fr; }
+    #startForm .actions .primary { grid-column: auto; }
+    #startForm #byCode { grid-column: 2 / -1; gap: 5px; }
+    #byCode input { letter-spacing: 0.04em; }
+    #startForm #byCode button { flex: none; padding: 0 9px; }
+    #codeLine { padding: 2px 12px; }
   }
 </style>
 </head>
@@ -452,10 +484,11 @@
       <b id="countdown"></b>
       <div id="loading"></div>
     </div>
+    <div class="chip" id="coming" hidden><small>Next</small><canvas id="comingIcon" width="68" height="60" aria-hidden="true"></canvas><span id="comingName"></span></div>
     <div class="chip" id="left" hidden><div id="roster" aria-hidden="true"></div><span id="leftText"></span></div>
-    <div class="chip" id="lag" title="How long your mouse takes to reach the server and come back" hidden></div>
+    <div class="chip" id="lag" title="How long your mouse takes to reach the server and come back" hidden><b>Delay&nbsp;</b><span id="lagMs"></span></div>
     <button id="quit" hidden>Play again</button>
-    <button id="exit" hidden>Back to start</button>
+    <button id="exit" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 3H3v14h8M8 10h10M14 6l4 4-4 4"/></svg><span id="exitText">Leave</span></button>
     <button id="full" aria-label="Full screen" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg></button>
     <button id="sound" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="solid" d="M1 7h4l5-5v16l-5-5H1z"/><path class="on" d="M13 7v6M17 4v12"/><path class="off" d="m13 7 6 6M19 7l-6 6"/></svg></button>
   </header>
@@ -499,10 +532,18 @@
               <button class="primary" id="joinRoom" type="submit" hidden>Join room</button>
               <button class="primary" id="playBots" type="submit">Play against 5 bots</button>
               <button id="createRoom" type="button">Create room</button>
+              <button id="haveCode" type="button">Join with code</button>
+              <div id="byCode" hidden>
+                <input id="code" aria-label="Room code" placeholder="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+                <button id="joinCode" type="submit">Join</button>
+                <button id="noCode" type="button" aria-label="Cancel">✕</button>
+              </div>
             </div>
-            <p class="notice" id="notice" role="status" hidden></p>
           </form>
-          <p id="roomHelp">A room gives you a link, so up to 7 friends can join.</p>
+          <div id="under">
+            <p id="roomHelp">A room gives you a code and a link, so up to 7 friends can join.</p>
+            <p class="notice" id="notice" role="status" hidden></p>
+          </div>
           <p id="record" hidden></p>
         </div>
         <div class="guide">
@@ -561,7 +602,8 @@
         <div class="titlebar">Someone wants to share this page</div>
         <div class="content">
           <h2>Your room</h2>
-          <p>Send the link to your friends. When everyone is in the list, the host starts the match. Rooms play best of 5 rounds.</p>
+          <p>Give your friends the code, or send the link. When everyone is in the list, the host starts the match. Rooms play best of 5 rounds.</p>
+          <p id="codeLine">Room code <b id="roomCode"></b></p>
           <label for="link">Room link</label>
           <div class="copy">
             <input id="link" readonly>

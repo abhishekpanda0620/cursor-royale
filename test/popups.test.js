@@ -70,8 +70,8 @@ test('a pop-up never traps its owner, only the others under it', () => {
   assert.ok(!isTrapped(s, player(s, 'a')));
   assert.ok(isTrapped(s, player(s, 'b')));
   assert.deepEqual(events.find((e) => e.type === 'land').trapped, ['b']);
-  run(s, 100, { a: { x: 400, y: 600 } });
-  assert.equal(player(s, 'a').x, 390);
+  run(s, 100, { a: { x: 900, y: 600 } });
+  assert.equal(player(s, 'a').x, 300 + CONFIG.maxSpeed / 10);
 });
 
 test('an owner standing under their own window can close it and survives', () => {

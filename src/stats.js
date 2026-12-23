@@ -2,6 +2,9 @@
 
 export const EMPTY = Object.freeze({ matches: 0, wins: 0, streak: 0, bestStreak: 0, bestMs: 0, kills: 0 });
 
+/** 'A', 'A and B', 'A, B and C'. */
+export const nameList = (names) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
 /** Saved text back into stats. Anything odd counts as nothing saved. */
 export function readStats(saved) {
   try {

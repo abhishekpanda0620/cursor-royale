@@ -8,7 +8,7 @@ test('a room link code is long and random, and lets a second player in', async (
   const { port } = await start(t);
   const a = await host(port, 'Hana');
   const other = await host(port);
-  assert.match(a.me.room, /^[\w-]{12,}$/);
+  assert.match(a.me.room, /^[2-9A-HJ-NP-Z]{6}$/); // short enough to read out loud
   assert.notEqual(a.me.room, other.me.room);
   const b = await join(port, a.me.room, 'Gus');
   for (const c of [a, b]) {
@@ -65,7 +65,7 @@ test('the server moves players, at the speed cap, 20 times a second', async (t) 
   const path = states.map((s) => s.players.find((p) => p.id === a.me.you));
   assert.ok(Math.hypot(path.at(-1).x - path[0].x, path.at(-1).y - path[0].y) > 60, 'did not move');
   for (let i = 1; i < path.length; i++) {
-    assert.ok(Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) <= 45.2);
+    assert.ok(Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) <= CONFIG.maxSpeed / 20 + 0.2);
   }
 });
 
@@ -179,6 +179,7 @@ test('someone knocked out online can still haunt and vote', async (t) => {
   a.send({ t: 'start' });
   await b.wait(is('state'));
   const { game: s } = game.rooms.get(a.me.room);
+  s.order = [...CONFIG.removalOrder]; // any other order could make the sidebar last, which has no vote
   s.players.find((p) => p.id === b.me.you).alive = false;
   b.send({ t: 'in', x: 1300, y: 500 });
   b.send({ t: 'click', x: 1300, y: 500 });

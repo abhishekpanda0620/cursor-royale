@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { BOT_NAMES, addBot, botInputs, createBots } from './src/bots.js';
 import { SITES } from './src/sites.js';
-import { CONFIG, clamp, createGame, snapshot, step } from './src/rules.js';
+import {
+  CODE_LENGTH, CODE_LETTERS, CONFIG, clamp, createGame, readCode, snapshot, step,
+} from './src/rules.js';
 
 const HTML = 'text/html; charset=utf-8';
 const JS = 'text/javascript; charset=utf-8';
@@ -55,6 +57,7 @@ async function serveFile(req, res) {
 
 const HEARTBEAT_MS = 5000; // how often to check that a silent client is still there
 const MAX_BACKLOG = 64 * 1024; // skip updates for a client that cannot keep up
+const MAX_WRONG_CODES = 10; // then the connection is closed, so codes cannot be guessed quickly
 const REPLACED = 4000; // close code: the same player connected again elsewhere
 
 /** A message the client should be told was refused. */
@@ -66,6 +69,8 @@ class Refusal extends Error {
 }
 
 const secret = (bytes) => randomBytes(bytes).toString('base64url');
+// 32 letters, so every byte is equally fair to each. A billion codes in all.
+const newCode = () => [...randomBytes(CODE_LENGTH)].map((n) => CODE_LETTERS[n % CODE_LETTERS.length]).join('');
 
 function cleanName(name) {
   if (typeof name !== 'string') throw new Refusal('bad-message', 'A name must be text.');
@@ -94,11 +99,11 @@ const newSeries = () => ({ round: 0, of: CONFIG.match.rounds, wins: {}, champion
 
 /** One match-sized group of people. Rooms share nothing with each other. */
 class Room {
-  constructor(net, tickMs, onDelete) {
+  constructor(code, net, tickMs, onDelete) {
     this.net = net;
     this.tickMs = tickMs;
     this.onDelete = onDelete;
-    this.code = secret(12);
+    this.code = code;
     this.members = new Map(); // id -> { id, name, colour, token, socket, input, heard, click, awayTimer }
     this.host = null;
     this.nextId = 1;
@@ -321,10 +326,12 @@ export function createGameServer(options = {}) {
   });
   wss.on('error', () => {}); // listen() already reports server errors
 
-  const findRoom = (code) => {
-    const room = typeof code === 'string' ? rooms.get(code) : null;
-    if (!room) throw new Refusal('no-room', 'That room does not exist any more.');
-    return room;
+  const findRoom = (client, code) => {
+    const room = rooms.get(readCode(code));
+    if (room) return room;
+    client.wrongCodes += 1;
+    if (client.wrongCodes >= MAX_WRONG_CODES) client.socket.terminate();
+    throw new Refusal('no-room', 'No room has that code. Check it, or ask for a new one.');
   };
   const enter = (client, room, member) => Object.assign(client, { room, member });
 
@@ -332,17 +339,19 @@ export function createGameServer(options = {}) {
     ['create', (client, msg) => {
       const name = cleanName(msg.name);
       const level = msg.level === undefined ? 'normal' : readLevel(msg.level);
-      const room = new Room(net, tickMs, (r) => rooms.delete(r.code));
+      let code = newCode();
+      while (rooms.has(code)) code = newCode();
+      const room = new Room(code, net, tickMs, (r) => rooms.delete(r.code));
       room.level = level;
       rooms.set(room.code, room);
       enter(client, room, room.join(client.socket, name));
     }],
     ['join', (client, msg) => {
-      const room = findRoom(msg.room);
+      const room = findRoom(client, msg.room);
       enter(client, room, room.join(client.socket, cleanName(msg.name)));
     }],
     ['rejoin', (client, msg) => {
-      const room = findRoom(msg.room);
+      const room = findRoom(client, msg.room);
       enter(client, room, room.rejoin(client.socket, msg.token));
     }],
   ]);
@@ -385,7 +394,7 @@ export function createGameServer(options = {}) {
   }
 
   wss.on('connection', (socket) => {
-    const client = { socket, room: null, member: null, recent: [] };
+    const client = { socket, room: null, member: null, recent: [], wrongCodes: 0 };
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
     socket.on('message', (data, isBinary) => receive(client, data, isBinary));

@@ -25,7 +25,7 @@ const types = (events) => events.map((e) => e.type);
 test('leaving an outline just before it lands is a close call and gives a short speed boost', () => {
   const s = game();
   s.popups = [outline(150)];
-  place(s, 'a', 370, 600);
+  place(s, 'a', 340, 600); // still under it after one step, out after two
   const events = run(s, 150, { a: { x: 1000, y: 600 } });
   assert.deepEqual(events.filter((e) => e.type === 'closeCall').map((e) => [e.id, e.how]), [['a', 'window']]);
   const x = player(s, 'a').x;
