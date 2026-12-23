@@ -18,6 +18,7 @@ const FILES = new Map([
   ['/src/bots.js', ['src/bots.js', JS]],
   ['/src/sites.js', ['src/sites.js', JS]],
   ['/src/hints.js', ['src/hints.js', JS]],
+  ['/src/touch.js', ['src/touch.js', JS]],
   ['/src/stats.js', ['src/stats.js', JS]],
   ['/src/sound.js', ['src/sound.js', JS]],
   ['/src/client.js', ['src/client.js', JS]],
@@ -65,6 +66,11 @@ function cleanName(name) {
   return [...visible].slice(0, CONFIG.match.maxName).join('').trim() || 'Player';
 }
 
+function readLevel(level) {
+  if (typeof level === 'string' && Object.hasOwn(CONFIG.botLevels, level)) return level;
+  throw new Refusal('bad-message', 'There is no such level.');
+}
+
 function readPoint(msg) {
   if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) {
     throw new Refusal('bad-message', 'A position needs two numbers.');
@@ -94,6 +100,7 @@ class Room {
     this.people = []; // everyone in the current match, bots included
     this.look = randomBytes(1)[0]; // which website the arena is, one further each match
     this.series = newSeries();
+    this.level = 'normal'; // how good the bots are
     this.playing = false;
     this.tickTimer = null;
     this.emptyTimer = null;
@@ -110,6 +117,7 @@ class Room {
       host: this.host,
       playing: this.playing,
       series: this.series,
+      level: this.level,
       members: [...this.members.values()].map((m) => ({
         id: m.id, name: m.name, colour: m.colour, connected: m.socket !== null,
       })),
@@ -185,6 +193,13 @@ class Room {
     this.announce();
   }
 
+  setLevel(member, level) {
+    if (member.id !== this.host) throw new Refusal('not-host', 'Only the host can change the bots.');
+    if (this.playing) throw new Refusal('playing', 'Change the bots after this match.');
+    this.level = readLevel(level);
+    this.announce();
+  }
+
   start(member) {
     if (member.id !== this.host) throw new Refusal('not-host', 'Only the host can start the match.');
     if (this.playing) throw new Refusal('playing', 'The match is already running.');
@@ -199,7 +214,7 @@ class Room {
     this.look += 1;
     const { twist } = SITES[this.look % SITES.length];
     this.game = createGame(seed, this.people.map((p) => p.id), { twist: twist.id, extras: true });
-    this.bots = createBots(this.people.filter((p) => p.bot).map((p) => p.id), seed);
+    this.bots = createBots(this.people.filter((p) => p.bot).map((p) => p.id), seed, this.level);
     for (const m of this.members.values()) Object.assign(m, { input: null, click: null });
     if (this.series.champions) this.series = newSeries();
     this.series.round += 1;
@@ -307,7 +322,9 @@ export function createGameServer(options = {}) {
   const outside = new Map([ // allowed before entering a room
     ['create', (client, msg) => {
       const name = cleanName(msg.name);
+      const level = msg.level === undefined ? 'normal' : readLevel(msg.level);
       const room = new Room(net, tickMs, (r) => rooms.delete(r.code));
+      room.level = level;
       rooms.set(room.code, room);
       enter(client, room, room.join(client.socket, name));
     }],
@@ -323,6 +340,7 @@ export function createGameServer(options = {}) {
   const inside = new Map([ // allowed once in a room
     ['in', ({ member }, msg) => { member.input = readPoint(msg); }],
     ['click', ({ member }, msg) => { member.click = readPoint(msg); }],
+    ['level', ({ room, member }, msg) => room.setLevel(member, msg.level)],
     ['start', ({ room, member }) => room.start(member)],
     ['leave', (client) => {
       const { room, member } = client;

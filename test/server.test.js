@@ -24,7 +24,7 @@ test('serves the game files and nothing else', async (t) => {
   assert.equal(page.status, 200);
   assert.match(page.type, /text\/html/);
   assert.match(page.body, /<canvas/);
-  for (const file of ['hints', 'bots', 'client', 'sites', 'stats', 'sound']) assert.equal((await get(port, `/src/${file}.js`)).status, 200);
+  for (const file of ['hints', 'bots', 'client', 'sites', 'stats', 'sound', 'touch']) assert.equal((await get(port, `/src/${file}.js`)).status, 200);
   const js = await get(port, '/src/rules.js');
   assert.equal(js.status, 200);
   assert.match(js.type, /javascript/);

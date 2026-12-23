@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e9edf2">
 <title>Cursor Royale</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230b6b5c'/%3E%3Cpath d='M20 21v33l8-6 5 11 8-4-5-11h10z' fill='%23fff' stroke='%23141a23' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M12 20 9 5l8 6 6-8 6 8 8-6-3 15z' fill='%23f4b731' stroke='%23141a23' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
@@ -17,7 +18,7 @@
     --body: Inter, "Segoe UI", Ubuntu, "Helvetica Neue", Roboto, system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  html, body { height: 100%; height: 100dvh; margin: 0; overscroll-behavior: none; }
   body {
     display: flex;
     flex-direction: column;
@@ -174,7 +175,7 @@
     border-radius: 20px;
     background: #fff;
     box-shadow: 0 18px 50px rgb(0 0 0 / 0.4);
-    overflow: hidden;
+    overflow: clip; /* not hidden, which would stop the buttons sticking */
   }
   .titlebar {
     padding: 11px 26px;
@@ -237,7 +238,19 @@
     color: var(--ink);
     font: inherit;
   }
+  .levels { display: flex; gap: 6px; margin: 14px 0 0; padding: 0; border: 0; }
+  .levels legend { float: left; margin-right: 6px; padding: 7px 0; font-weight: bold; }
+  .levels label { margin: 0; font-weight: normal; }
+  .levels input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .levels span { display: block; padding: 7px 13px; border-radius: 10px; background: #eef1f5; color: var(--ink); cursor: pointer; }
+  .levels input:checked + span { background: var(--marigold); font-weight: bold; }
+  .levels input:focus-visible + span { outline: 3px solid #2457d6; outline-offset: 2px; }
+  .pitch .levels input:focus-visible + span { outline-color: #fff; }
+  .levels:disabled span { cursor: default; }
+  .levels:disabled input:not(:checked) + span { opacity: 0.45; }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  /* On a short screen the list scrolls and the buttons stay in reach. */
+  .content .actions { position: sticky; bottom: -12px; margin: 8px -26px -24px; padding: 10px 26px 20px; background: #fff; }
   .copy { display: flex; gap: 10px; margin-bottom: 14px; }
   .copy button { flex: none; }
   .notice { margin: 14px 0 0; color: var(--muted); }
@@ -275,6 +288,60 @@
   .tip { padding: 10px 14px; border-radius: 12px; background: #eef6f4; }
   .tip:empty { display: none; }
   .people .note { margin-left: auto; color: var(--muted); font-size: 13px; }
+  @media (max-height: 800px) {
+    .pitch { padding: 16px 26px; }
+    .pitch h1 { font-size: 42px; }
+    .pitch .goal { margin-bottom: 10px; font-size: 16px; line-height: 1.35; }
+    .pitch p { font-size: 14px; line-height: 1.4; }
+    .pitch .actions { gap: 8px; margin-top: 12px; }
+    .pitch .levels, .pitch #roomHelp, .pitch #record { margin-top: 10px; }
+    .pitch #record { padding-top: 8px; }
+  }
+  .levels.above { margin: 0 0 10px; }
+
+  /* Phones and other small windows. */
+  body.phone { user-select: none; -webkit-user-select: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  body.phone input { user-select: text; -webkit-user-select: text; font-size: 16px; }
+  body.phone { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  body.phone #feed { top: 10px; bottom: auto; }
+  @media (max-width: 700px), (max-height: 500px) {
+    #hud { gap: 6px; height: 40px; padding: 0 8px; }
+    .chip { height: 30px; padding: 0 10px; font-size: 13px; }
+    #countdown { font-size: 17px; }
+    #roster { display: none; }
+    #weapon canvas { width: 25px; height: 22px; }
+    #hud button { padding: 5px 10px; box-shadow: none; font-size: 13px; }
+    #sound { font-size: 0 !important; }
+    #sound::before { content: attr(data-icon); font-size: 17px; }
+    #hint { height: 28px; padding: 0 10px; font-size: 14px; line-height: 1.25; }
+    .screen { padding: 8px; }
+    .window { border-radius: 16px; }
+    .content { padding: 14px 16px 16px; }
+    .content .actions { bottom: -8px; margin: 6px -16px -16px; padding: 8px 16px 14px; }
+    .content h2 { font-size: 26px; }
+    .guide, .pitch { padding: 16px; }
+    .pitch h1 { font-size: 34px; }
+    .pitch .actions button { flex: 1; width: auto; }
+    .people .note { font-size: 12px; text-align: right; }
+  }
+  @media (max-width: 700px), (max-height: 500px) {
+    .side { padding: 10px; }
+    .side h2 { margin-bottom: 6px; font-size: 15px; }
+    .side li { margin-bottom: 4px; padding: 4px 8px; font-size: 13px; }
+  }
+  @media (max-height: 500px) {
+    #sidePage #map { display: none; } /* the list needs the room */
+    .side li { flex-direction: row; justify-content: space-between; gap: 6px; }
+  }
+  @media (max-width: 700px) {
+    #hud { flex-wrap: wrap; align-content: center; height: 80px; }
+    #address { flex-basis: 100%; order: -1; }
+    #left { margin-right: auto; }
+    #hint { height: 54px; }
+    .steps { grid-template-columns: 1fr; gap: 14px; }
+    .steps li { display: grid; grid-template-columns: 130px 1fr; column-gap: 12px; grid-template-rows: auto 1fr; }
+    .steps canvas { grid-row: 1 / 3; width: 130px; margin: 0; }
+  }
 </style>
 </head>
 <body>
@@ -316,6 +383,7 @@
           <form id="startForm">
             <label for="name">Your name</label>
             <input id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Player">
+            <fieldset class="levels" data-levels><legend>Bots</legend></fieldset>
             <div class="actions">
               <button class="primary" id="joinRoom" type="submit" hidden>Join room</button>
               <button class="primary" id="playBots" type="submit">Play against 5 bots</button>
@@ -339,12 +407,12 @@
             <li>
               <canvas data-scene="grab" aria-hidden="true"></canvas>
               <h3><b>1.</b> Grab a weapon</h3>
-              <p>Move your mouse and your arrow follows. Run over a yellow circle.</p>
+              <p data-touch="Put a finger on the page and your arrow runs to it. Run over a yellow circle.">Move your mouse and your arrow follows. Run over a yellow circle.</p>
             </li>
             <li>
               <canvas data-scene="trap" aria-hidden="true"></canvas>
               <h3><b>2.</b> Trap a rival</h3>
-              <p>Click on them to drop a pop-up. It holds rivals under it for 2 seconds, never you.</p>
+              <p data-touch="Tap on them to drop a pop-up, with the same finger or another. It holds rivals for 2 seconds, never you.">Click on them to drop a pop-up. It holds rivals under it for 2 seconds, never you.</p>
             </li>
             <li>
               <canvas data-scene="close" aria-hidden="true"></canvas>
@@ -377,7 +445,7 @@
           <ul class="twists off" data-panel="friends">
             <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and push weapons towards or away from the others.</p></li>
             <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. Votes close when the red warning starts, and a tie keeps the plan.</p></li>
-            <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown.</p></li>
+            <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown. The host picks how good the bots are.</p></li>
             <li><h3>Your record</h3><p>Wins, streaks and your longest life are kept in this browser. Every match also earns you a title.</p></li>
           </ul>
           </div>
@@ -396,6 +464,7 @@
             <input id="link" readonly>
             <button id="copy">Copy link</button>
           </div>
+          <fieldset class="levels above" data-levels><legend>Bots</legend></fieldset>
           <ul class="people" id="members"></ul>
           <p class="notice" id="lobbyNotice" role="status"></p>
           <div class="actions">
@@ -426,6 +495,7 @@
           <p id="summary"></p>
           <p class="tip" id="tip"></p>
           <ol class="people" id="ranking"></ol>
+          <fieldset class="levels" data-levels><legend>Bots</legend></fieldset>
           <p class="notice" id="resultNotice" role="status"></p>
           <div class="actions">
             <button class="primary" id="again">Play again</button>

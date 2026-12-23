@@ -9,8 +9,15 @@ export const BOT_NAMES = ['Clickbert', 'Tabitha', 'Lagatha', 'Cookie', 'Captcha'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createBots(ids, seed) {
-  const bots = { rng: (seed ^ 0x5bd1e995) >>> 0, history: [], brains: {} };
+/** level is a key of CONFIG.botLevels. Anything else plays as normal. */
+export function createBots(ids, seed, level = 'normal') {
+  const changes = Object.hasOwn(CONFIG.botLevels, level) ? CONFIG.botLevels[level] : {};
+  const bots = {
+    skill: { ...CONFIG.bot, ...changes },
+    rng: (seed ^ 0x5bd1e995) >>> 0,
+    history: [],
+    brains: {},
+  };
   for (const id of ids) addBot(bots, id);
   return bots;
 }
@@ -52,7 +59,7 @@ function remember(bots, state) {
       .filter((p) => p.alive)
       .map((p) => ({ id: p.id, x: p.x, y: p.y, trapped: isTrapped(state, p) })),
   });
-  const oldest = state.time - CONFIG.bot.reactionMs[1];
+  const oldest = state.time - bots.skill.reactionMs[1];
   while (bots.history.length > 1 && bots.history[1].time <= oldest) bots.history.shift();
 }
 
@@ -102,17 +109,17 @@ function think(bots, brain, state, me) {
 
   let click = null;
   if (now >= brain.thinkAt) {
-    brain.thinkAt = now + between(bots, CONFIG.bot.thinkMs);
-    const view = recall(bots, now, between(bots, CONFIG.bot.reactionMs));
+    brain.thinkAt = now + between(bots, bots.skill.thinkMs);
+    const view = recall(bots, now, between(bots, bots.skill.reactionMs));
     if (view) click = decide(bots, brain, state, me, view);
   }
-  if (click) brain.clickAt = now + CONFIG.bot.clickGapMs;
-  return { ...stride(state, me, brain.goal), click };
+  if (click) brain.clickAt = now + bots.skill.clickGapMs;
+  return { ...stride(bots, state, me, brain.goal), click };
 }
 
 /** A mouse position close enough ahead that the arrow moves at the bots' own pace. */
-function stride(state, me, goal) {
-  const speed = CONFIG.maxSpeed * CONFIG.bot.speed;
+function stride(bots, state, me, goal) {
+  const speed = CONFIG.maxSpeed * bots.skill.speed;
   // In low gravity an arrow's speed grows with its distance from the mouse.
   const reach = state.twist === 'gravity' ? speed / CONFIG.gravity.pull : (speed * CONFIG.stepMs) / 1000;
   const d = dist(me, goal);
@@ -122,7 +129,7 @@ function stride(state, me, goal) {
 
 /** Sets brain.goal and returns a click position or null. */
 function decide(bots, brain, state, me, view) {
-  const { edgeGap, reactionMs, closeRange } = CONFIG.bot;
+  const { edgeGap, reactionMs, closeRange } = bots.skill;
   const now = state.time;
   const safe = safeGround(view);
   if (!safe.length) return null;
@@ -145,7 +152,7 @@ function decide(bots, brain, state, me, view) {
 
   if (!canClick) return null;
   if (prize && dist(closeButton(prize), me) <= CONFIG.popup.closeReach) {
-    return wobble(bots, closeButton(prize), CONFIG.bot.closeAimError);
+    return wobble(bots, closeButton(prize), bots.skill.closeAimError);
   }
   const armed = brain.armedAt !== null && now - brain.armedAt >= reactionMs[0];
   if (!armed || prize) return null;
@@ -154,11 +161,11 @@ function decide(bots, brain, state, me, view) {
     const close = rivals.some((p) => dist(p, me) <= CONFIG.spinner.range * 0.5);
     return close ? { x: me.x, y: me.y } : null;
   }
-  return aimScrollbar(brain, me, view, rivals, now);
+  return aimScrollbar(bots, brain, me, view, rivals, now);
 }
 
 function sees(bots, brain, w) {
-  brain.noticed[w.id] ??= random(bots) < CONFIG.bot.dodgeChance;
+  brain.noticed[w.id] ??= random(bots) < bots.skill.dodgeChance;
   return brain.noticed[w.id];
 }
 
@@ -203,16 +210,16 @@ function aimPopup(bots, me, rivals) {
     .filter((p) => !p.trapped && dist(p, me) <= range)
     .sort((a, b) => dist(a, me) - dist(b, me))[0];
   if (!target) return null;
-  return wobble(bots, target, CONFIG.bot.aimError);
+  return wobble(bots, target, bots.skill.aimError);
 }
 
-function aimScrollbar(brain, me, view, rivals, now) {
+function aimScrollbar(bots, brain, me, view, rivals, now) {
   const rects = pageRects(view);
   const { push } = CONFIG.scrollbar;
   const falls = (dir) =>
     rivals.filter((p) => !rects.some((r) => contains(r, p.x, p.y + dir * push))).length;
   const up = falls(-1);
   const down = falls(1);
-  if (up + down === 0 && now - brain.armedAt < CONFIG.bot.scrollbarHoldMs) return null;
+  if (up + down === 0 && now - brain.armedAt < bots.skill.scrollbarHoldMs) return null;
   return { x: me.x, y: me.y + (up >= down ? -100 : 100) };
 }

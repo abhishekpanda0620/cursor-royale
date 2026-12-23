@@ -8,6 +8,7 @@ import {
 import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
 import { isMuted, setMuted, sound } from './sound.js';
+import { TOUCH, liftFor, snapTap, tapWords } from './touch.js';
 import { readStats, record, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,11 +22,17 @@ const SECTION_NAMES = {
   footer: 'Footer', sidebar: 'Sidebar', article: 'Article', hero: 'Main photo', header: 'Header',
 };
 const WEAPONS = { popup: 'Pop-up', scrollbar: 'Scrollbar', spinner: 'Spinner', blocker: 'Ad blocker' };
+const phone = matchMedia('(pointer: coarse)'); // a finger is the main way to point
+const wording = (words) => (phone.matches ? tapWords(words) : words);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ---------------------------------------------------------------- game loop
 
 const mouse = { x: W / 2, y: H / 2, moved: false };
+let touched = false; // the last input was a finger
+let finger = null; // the steering finger: { id, x, y, clientX, clientY, at, moved }
+let goal = null; // where the finger last pointed, in the world
+let here = { x: W / 2, y: H / 2 }; // where this player's arrow was last drawn
 let demo = null; // a bots-only match shown behind the start screen and lobby
 let session = null; // the running match: { prev, cur, me, people, frame(now), click(at) }
 let effects = [];
@@ -38,7 +45,7 @@ function offlineSession(name = null) {
   const ids = Array.from({ length: CONFIG.match.fillTo }, (_, i) => `p${i}`);
   const look = otherSite();
   const state = createGame(seed, ids, { twist: SITES[look].twist.id, extras: true });
-  const bots = createBots(human ? ids.slice(1) : ids, seed);
+  const bots = createBots(human ? ids.slice(1) : ids, seed, human ? savedLevel() : 'normal');
   const people = {};
   ids.forEach((id, i) => {
     people[id] = { name: human && i === 0 ? name : BOT_NAMES[human ? i - 1 : i], colour: COLOURS[i] };
@@ -89,7 +96,7 @@ function onlineSession(match) {
     recorded: !match.s.players.find((p) => p.id === online.me)?.alive, // back after going out
     click(at) { sendOnline({ t: 'click', ...at }); },
     frame(now) {
-      if (now - sentAt >= CONFIG.stepMs && mouse.moved) {
+      if (now - sentAt >= CONFIG.stepMs && (mouse.moved || touched)) {
         const { x, y } = target(s);
         const msg = JSON.stringify({ t: 'in', x: Math.round(x), y: Math.round(y) });
         if (msg !== sent) sendOnline(msg);
@@ -103,7 +110,13 @@ function onlineSession(match) {
 }
 
 function target(s) {
-  if (mouse.moved) return { x: mouse.x, y: mouse.y };
+  if (touched) {
+    // Worked out again each time, because the camera moves under a resting finger.
+    if (finger && (finger.moved || performance.now() - finger.at > TOUCH.holdMs)) {
+      goal = toWorld({ clientX: finger.clientX, clientY: finger.clientY - liftFor(finger.clientY, innerHeight) });
+    }
+    if (goal) return goal;
+  } else if (mouse.moved) return { x: mouse.x, y: mouse.y };
   const p = s.cur.players.find((q) => q.id === s.me);
   return { x: p.x, y: p.y };
 }
@@ -203,6 +216,8 @@ function clearStage() {
 
 function play(next) {
   session = next;
+  finger = null;
+  goal = null;
   demo = null;
   setSite(next.look);
   clearStage();
@@ -279,6 +294,29 @@ function saveResult(s) {
   } catch { /* played, but not remembered */ }
 }
 
+const LEVEL_KEY = 'cursor-royale-level';
+let level = null; // the last choice, also when storage is blocked
+
+function savedLevel() {
+  try {
+    level ??= localStorage.getItem(LEVEL_KEY);
+  } catch { /* fall through to normal */ }
+  return level !== null && Object.hasOwn(CONFIG.botLevels, level) ? level : 'normal';
+}
+
+function saveLevel(choice) {
+  level = choice;
+  try {
+    localStorage.setItem(LEVEL_KEY, choice);
+  } catch { /* it still works for this visit */ }
+}
+
+/** In a room only the host can change it, but everyone sees it. */
+function showLevel(current, canChange) {
+  for (const group of document.querySelectorAll('[data-levels]')) group.disabled = !canChange;
+  for (const radio of document.querySelectorAll('[data-levels] input')) radio.checked = radio.value === current;
+}
+
 function showStats() {
   const { matches, wins, streak, bestStreak, bestMs, kills } = loadStats();
   $('record').hidden = !matches;
@@ -296,19 +334,53 @@ function toWorld(e) {
   };
 }
 
-addEventListener('pointermove', (e) => Object.assign(mouse, toWorld(e), { moved: true }));
-canvas.addEventListener('pointerdown', (e) => {
-  Object.assign(mouse, toWorld(e), { moved: true });
-  if (e.button !== 0 || !session) return;
-  session.click({ x: mouse.x, y: mouse.y });
-  addEffect(session, { type: 'tap', id: session.me, x: mouse.x, y: mouse.y }, performance.now());
+function fire(at) {
+  session.click({ x: at.x, y: at.y });
+  addEffect(session, { type: 'tap', id: session.me, x: at.x, y: at.y }, performance.now());
+}
+const fireTap = (e) => fire(snapTap(session.cur, session.me, toWorld(e), TOUCH.snap / fit));
+
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'touch') {
+    touched = false;
+    Object.assign(mouse, toWorld(e), { moved: true });
+    return;
+  }
+  if (finger?.id !== e.pointerId) return;
+  Object.assign(finger, { clientX: e.clientX, clientY: e.clientY });
+  if (Math.hypot(e.clientX - finger.x, e.clientY - finger.y) > TOUCH.tapMove) finger.moved = true;
 });
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    touched = true;
+    if (!session) return;
+    if (finger) fireTap(e); // a second finger fires at once
+    else {
+      const { clientX, clientY } = e;
+      finger = { id: e.pointerId, x: clientX, y: clientY, clientX, clientY, at: performance.now(), moved: false };
+    }
+    return;
+  }
+  touched = false;
+  Object.assign(mouse, toWorld(e), { moved: true });
+  if (e.button === 0 && session) fire(mouse);
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, (e) => {
+    if (finger?.id !== e.pointerId) return;
+    const tap = type === 'pointerup' && !finger.moved && performance.now() - finger.at < TOUCH.tapMs;
+    finger = null;
+    if (tap && session) fireTap(e);
+  });
+}
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ----------------------------------------------------------------- screens
 
 const IDLE_HINT = {
-  start: 'Pick a name and start. You need a mouse and about two minutes.',
+  start: phone.matches
+    ? 'Your arrow runs to your finger. Tap a rival to attack. About two minutes a match.'
+    : 'Pick a name and start. You need a mouse and about two minutes.',
   lobby: 'Waiting in the room. The match has not started yet.',
 };
 
@@ -338,7 +410,7 @@ $('startForm').addEventListener('submit', (e) => {
     play(offlineSession(myName()));
   }
 });
-$('createRoom').addEventListener('click', () => enterRoom({ t: 'create', name: myName() }));
+$('createRoom').addEventListener('click', () => enterRoom({ t: 'create', name: myName(), level: savedLevel() }));
 $('quit').addEventListener('click', () => play(offlineSession(myName())));
 $('exit').addEventListener('click', leaveRoom);
 $('again').addEventListener('click', () => {
@@ -359,6 +431,10 @@ function leaveRoom() {
 }
 
 $('copy').addEventListener('click', async () => {
+  if (phone.matches && navigator.share) {
+    navigator.share({ title: 'Cursor Royale', url: $('link').value }).catch(() => {}); // closed without sharing
+    return;
+  }
   $('link').select();
   try {
     await navigator.clipboard.writeText($('link').value);
@@ -382,6 +458,7 @@ function goHome(notice = '') {
   $('notice').textContent = notice;
   $('notice').hidden = !notice;
   showStats();
+  showLevel(savedLevel(), true);
   show('start');
 }
 
@@ -456,10 +533,10 @@ const RECEIVE = {
     $('link').value = location.href;
   },
   room(msg) {
-    const { host, members, playing, series } = msg;
+    const { host, members, playing, series, level } = msg;
     const most = Math.max(1, ...Object.values(series.wins));
     const leaders = Object.keys(series.wins).filter((id) => series.wins[id] === most);
-    Object.assign(online, { host, members, playing, series, crown: leaders.length === 1 ? leaders[0] : null });
+    Object.assign(online, { host, members, playing, series, level, crown: leaders.length === 1 ? leaders[0] : null });
     if (online.entering && !msg.playing) {
       session = null;
       show('lobby');
@@ -505,6 +582,7 @@ function updateRoom() {
   })).concat(seats));
   const waiting = hosting ? '' : `Waiting for ${hostName} to start.`;
   $('again').textContent = online.series.champions ? 'New series' : 'Next round';
+  showLevel(online.level, hosting);
   $('startMatch').hidden = !hosting;
   $('lobbyNotice').textContent = waiting;
   $('again').hidden = !hosting;
@@ -588,6 +666,7 @@ function showResults(s) {
   } else {
     $('again').hidden = false;
     $('again').textContent = 'Play again';
+    showLevel(savedLevel(), true);
     $('resultNotice').textContent = '';
   }
   $('menu').textContent = s.online ? 'Leave room' : 'Back to start';
@@ -732,9 +811,10 @@ function updateHud(s) {
   const next = nextRemoval(s.cur);
   setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ' + ad blocker' : ''));
   drawHeld(me.weapon);
+  $('weapon').hidden = !me.alive;
   const now = hint(s.cur, s.me, (id) => nameOf(s, id));
   s.tone = now.tone;
-  setText('hint', now.text);
+  setText('hint', wording(now.text));
   $('hint').className = now.tone;
   setText('next', next.text);
   setText('countdown', clock(next.left));
@@ -758,6 +838,8 @@ function updateHud(s) {
 const page = document.createElement('canvas');
 const MAX_SCALE = 1; // canvas memory grows with the square of this
 let scale = 1;
+let fit = 1; // screen px per world px
+let big = 1; // arrows, names and weapons are drawn larger when the page is small on a phone
 let site = 0; // index in SITES
 
 /** A random website, but not the one on screen. */
@@ -780,21 +862,25 @@ function printPage() {
 /** Fits the arena, and gives any room left beside it to the side panels. */
 function fitStage() {
   const stage = $('stage').getBoundingClientRect();
-  const fit = Math.max(0.1, Math.min(stage.width / W, stage.height / H));
+  fit = Math.max(0.1, Math.min(stage.width / W, stage.height / H)); // the whole page always shows
+  big = phone.matches ? clamp(0.5 / fit, 1, 2) : 1;
   const spare = stage.width - W * fit;
-  const both = spare >= 400;
-  const one = spare >= 130;
+  const below = stage.height - H * fit;
+  const under = spare < 130 && below >= 180; // upright phone: the panels go under the page
+  const both = spare >= 400 || under;
+  const one = spare >= 130 || under;
   const left = one && !both ? spare : spare / 2;
-  $('sidePlayers').hidden = !one;
-  $('sidePage').hidden = !both;
-  $('sidePlayers').style.width = `${left}px`;
-  $('sidePage').style.width = `${spare - left}px`;
+  for (const [id, shown, width] of [['sidePlayers', one, left], ['sidePage', both, spare - left]]) {
+    $(id).hidden = !shown;
+    $(id).style.width = under ? '50%' : `${width}px`;
+    $(id).style.top = under ? `${H * fit}px` : '';
+  }
   document.body.classList.toggle('roomy', one);
 
   canvas.style.width = `${W * fit}px`;
   canvas.style.height = `${H * fit}px`;
   canvas.style.left = `${left}px`;
-  canvas.style.top = `${(stage.height - H * fit) / 2}px`;
+  canvas.style.top = under ? '0px' : `${below / 2}px`;
   hudFor = null; // a panel may just have appeared
   return Math.min(fit * (devicePixelRatio || 1), MAX_SCALE);
 }
@@ -978,6 +1064,13 @@ const mix = (a, b, t) => a + (b - a) * t;
 function draw(s, t, now) {
   const { prev, cur } = s;
   const time = mix(prev.time, cur.time, t);
+  const mine = cur.players.find((p) => p.id === s.me);
+  if (mine) {
+    const was = prev.players.find((p) => p.id === s.me) ?? mine;
+    here = mine.alive && !cur.over
+      ? predict(cur, s.me, target(s), t * CONFIG.stepMs)
+      : { x: mix(was.x, mine.x, t), y: mix(was.y, mine.y, t) };
+  }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   drawVoid(now, cur.removed);
   if (shake && !calm.matches) {
@@ -985,11 +1078,10 @@ function draw(s, t, now) {
     if (left > 0) ctx.translate(Math.sin(now / 11) * shake.power * left, Math.cos(now / 14) * shake.power * left);
   }
 
-  const view = { time, removed: cur.removed, order: cur.order };
-  const flashing = flashingSection(view);
+  const moment = { time, removed: cur.removed, order: cur.order };
+  const flashing = flashingSection(moment);
   const pulse = calm.matches ? 0.5 : 0.5 + 0.2 * Math.sin(time / 90);
-  const ground = pageRects(view);
-  const me0 = cur.players.find((p) => p.id === s.me);
+  const ground = pageRects(moment);
   if (cur.removed) drawStormEdge(ground, now);
   for (const r of ground) box(ctx, r.x, r.y + 9, r.w, r.h, '#9aa7b8', 6);
   for (const r of ground) {
@@ -1013,13 +1105,13 @@ function draw(s, t, now) {
 
   drawEffects(now, true);
   if (cur.twist === 'sofas') drawSofas(ground, time);
-  if (me0 && !me0.alive && !cur.over) drawVotes(cur);
+  if (mine && !mine.alive && !cur.over) drawVotes(cur);
   for (const k of cur.pickups) drawPickup(k, now);
 
   const before = new Map(prev.players.map((p) => [p.id, p]));
   const seen = cur.players.filter((p) => p.alive).map((p) => {
     // This player's own arrow is drawn ahead, so it answers the mouse at once.
-    if (p.id === s.me && !cur.over) return { ...p, ...predict(cur, p.id, target(s), t * CONFIG.stepMs) };
+    if (p.id === s.me && !cur.over) return { ...p, ...here };
     const q = before.get(p.id) ?? p;
     return { ...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t) };
   });
@@ -1048,6 +1140,11 @@ function draw(s, t, now) {
   if (s.me === null) return;
   if (me && s.tone === 'danger') drawAlarm(now);
   drawShout(now);
+  if (touched) {
+    if (finger && goal) ring(goal.x, goal.y, 16 * big, s.people[s.me].colour, 5 * big);
+    return;
+  }
+  if (phone.matches) return; // no mouse to show
   ctx.beginPath();
   ctx.arc(mouse.x, mouse.y, 6, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
@@ -1081,8 +1178,9 @@ function drawShout(now) {
   ctx.globalAlpha = clamp((shout.ms - age) / 350, 0, 1);
   ctx.translate(W / 2, 300);
   ctx.rotate(-0.03);
-  ctx.scale(slam, slam);
   ctx.font = `800 100px ${HEAD}`;
+  const size = slam * Math.min(1, (W * 0.88) / ctx.measureText(shout.label).width);
+  ctx.scale(size, size);
   ctx.textAlign = 'center';
   ctx.lineJoin = 'round';
   ctx.lineWidth = 30;
@@ -1155,7 +1253,8 @@ function drawSpotlight(s, me, now) {
   ctx.lineWidth = 7;
   ctx.strokeStyle = s.people[s.me].colour;
   ctx.stroke();
-  tag('This is you', clamp(me.x + 12, 100, W - 100), me.y - 78 > 20 ? me.y - 78 : me.y + 130, s.people[s.me].colour);
+  const up = 58 + 20 * big;
+  tag('This is you', clamp(me.x + 12, 100 * big, W - 100 * big), me.y - up > 20 * big ? me.y - up : me.y + 90 + 60 * big, s.people[s.me].colour, 20 * big);
 }
 
 /** Pulses around an X that would delete a rival. */
@@ -1186,6 +1285,7 @@ function drawArrow(s, p, now) {
   const wobble = p.trapped && !calm.matches ? Math.sin(now / 18) * 3 : 0;
   ctx.save();
   ctx.translate(p.x + wobble, p.y);
+  ctx.scale(big, big); // from here on, sizes are in enlarged px
   const outline = (dx, dy) => {
     ctx.beginPath();
     for (const [x, y] of ARROW) ctx.lineTo(x + dx, y + dy);
@@ -1207,8 +1307,8 @@ function drawArrow(s, p, now) {
   const label = p.id === s.me ? `${name} (you)` : name;
   ctx.font = `bold 15px ${BODY}`;
   const w = ctx.measureText(label).width + 14;
-  const x = clamp(30, -p.x, W - p.x - w); // keep the label on screen
-  const y = p.y > H - 84 ? -28 : 50;
+  const x = clamp(30, -p.x / big, (W - p.x) / big - w); // keep the label on screen
+  const y = p.y > H - 84 * big ? -28 : 50;
   box(ctx, x, y, w, 24, colour, 5);
   text(ctx, label, x + 7, y + 17, ctx.font, '#ffffff');
   if (p.weapon) drawIcon(p.weapon, x + w + 16, y + 12, 0.6);
@@ -1252,6 +1352,7 @@ function drawGhost(s, p) {
   ctx.save();
   ctx.globalAlpha = 0.5;
   ctx.translate(p.x, p.y);
+  ctx.scale(big, big);
   ctx.beginPath();
   for (const [x, y] of [[0, 0], [0, 50], [8, 42], [16, 52], [24, 42], [33, 50], [36, 32]]) ctx.lineTo(x, y);
   ctx.closePath();
@@ -1264,7 +1365,7 @@ function drawGhost(s, p) {
   ctx.fillStyle = INK;
   ctx.fillRect(8, 20, 5, 8);
   ctx.fillRect(18, 22, 5, 8);
-  tag(p.id === s.me ? 'You (ghost)' : `${name} (ghost)`, clamp(18, 70 - p.x, W - 70 - p.x), p.y > H - 84 ? -18 : 68, colour, 14);
+  tag(p.id === s.me ? 'You (ghost)' : `${name} (ghost)`, clamp(18, 70 - p.x / big, (W - p.x) / big - 70), p.y > H - 84 * big ? -18 : 68, colour, 14);
   ctx.restore();
 }
 
@@ -1279,7 +1380,7 @@ function drawVotes(view) {
     ctx.strokeRect(r.x + 8, r.y + 8, r.w - 16, r.h - 16);
     ctx.setLineDash([]);
     const label = n ? `${n} ${n === 1 ? 'vote' : 'votes'} to delete this next` : 'Click to delete this next';
-    tag(label, r.x + r.w / 2, r.y + r.h / 2, n ? ALARM : INK, 24);
+    tag(wording(label), r.x + r.w / 2, r.y + r.h / 2, n ? ALARM : INK, Math.min(24 * big, r.w / 13));
   }
 }
 
@@ -1384,15 +1485,20 @@ function drawIcon(type, x, y, size) {
 
 function drawPickup(k, now) {
   const bob = calm.matches ? 0 : Math.sin(now / 250 + k.id) * 4;
+  const size = Math.min(big, 1.6);
+  ctx.save();
+  ctx.translate(k.x, k.y);
+  ctx.scale(size, size);
   ctx.beginPath();
-  ctx.arc(k.x, k.y, 31, 0, Math.PI * 2);
+  ctx.arc(0, 0, 31, 0, Math.PI * 2);
   ctx.fillStyle = MARIGOLD;
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = INK;
   ctx.stroke();
-  drawIcon(k.type, k.x, k.y + bob, 1);
-  tag(WEAPONS[k.type], k.x, k.y > H - 60 ? k.y - 46 : k.y + 47, INK, 14);
+  drawIcon(k.type, 0, bob, 1);
+  tag(WEAPONS[k.type], 0, k.y > H - 60 * size ? -46 : 47, INK, 14 * (big / size));
+  ctx.restore();
 }
 
 const WINDOW_TEXT = [
@@ -1466,7 +1572,12 @@ function drawAim(me) {
   if (me.trapped || !me.weapon) return;
   ctx.strokeStyle = 'rgb(29 39 51 / 0.45)';
   ctx.lineWidth = 2;
-  if (me.weapon === 'popup') {
+  if (phone.matches) { // nothing hovers on a touch screen: only show the reach
+    if (me.weapon === 'scrollbar') return;
+    ctx.setLineDash([10, 14]);
+    ring(me.x, me.y, CONFIG[me.weapon].range, 'rgb(29 39 51 / 0.5)', 4);
+    ctx.setLineDash([]);
+  } else if (me.weapon === 'popup') {
     const { w, h, range } = CONFIG.popup;
     const d = Math.hypot(mouse.x - me.x, mouse.y - me.y);
     const k = d > range ? range / d : 1;
@@ -1841,8 +1952,35 @@ $('twists').replaceChildren(...SITES.map(({ name, twist }) => {
   return li;
 }));
 
+// Every screen that can start a match has the same choice of bots.
+for (const [i, group] of [...document.querySelectorAll('[data-levels]')].entries()) {
+  for (const level of Object.keys(CONFIG.botLevels)) {
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    const name = document.createElement('span');
+    Object.assign(radio, { type: 'radio', name: `level${i}`, value: level });
+    radio.addEventListener('change', () => {
+      saveLevel(level);
+      if (online) sendOnline({ t: 'level', level });
+      else showLevel(level, true);
+    });
+    name.textContent = level.replace(/^./, (c) => c.toUpperCase());
+    label.append(radio, name);
+    group.append(label);
+  }
+}
+
+if (phone.matches) {
+  document.body.classList.add('phone');
+  for (const el of document.querySelectorAll('[data-touch]')) el.textContent = el.dataset.touch;
+  const words = document.createTreeWalker(document.querySelector('.guide'), NodeFilter.SHOW_TEXT);
+  while (words.nextNode()) words.currentNode.data = tapWords(words.currentNode.data);
+  if (navigator.share) $('copy').textContent = 'Share link';
+}
+
 function showSound() {
   $('sound').textContent = isMuted() ? 'Sound off' : 'Sound on';
+  $('sound').dataset.icon = isMuted() ? '🔇' : '🔊';
   $('sound').setAttribute('aria-pressed', String(!isMuted()));
 }
 $('sound').addEventListener('click', () => {
@@ -1853,11 +1991,13 @@ $('sound').addEventListener('click', () => {
 showSound();
 
 let resizing = 0;
-addEventListener('resize', () => { // the picture stretches while dragging, and is redone after
+function refit() { // the picture stretches while dragging, and is redone after
   const wanted = fitStage();
   clearTimeout(resizing);
   resizing = setTimeout(sharpen, 150, wanted);
-});
+}
+addEventListener('resize', refit);
+new ResizeObserver(refit).observe($('stage')); // the bars above can change height too
 sharpen(fitStage());
 goHome();
 const seat = linkedRoom() && sessionStorage.getItem(seatKey(linkedRoom()));

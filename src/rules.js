@@ -75,6 +75,19 @@ export const CONFIG = {
     edgeGap: 45, // px bots like to keep from the edge of safe ground
   },
 
+  // What each level changes in the numbers above, which are the normal level.
+  botLevels: {
+    easy: {
+      speed: 0.6, reactionMs: [400, 500], thinkMs: [250, 550], aimError: 160,
+      closeAimError: 55, clickGapMs: 900, dodgeChance: 0.1, closeRange: 230,
+    },
+    normal: {},
+    hard: {
+      speed: 0.9, reactionMs: [250, 350], thinkMs: [80, 200], aimError: 80,
+      closeAimError: 24, clickGapMs: 350, dodgeChance: 0.6, closeRange: 420,
+    },
+  },
+
   match: { fillTo: 6, maxName: 16, rounds: 5 }, // bots fill empty places up to fillTo
 
   net: { // online rooms, used by server.js
