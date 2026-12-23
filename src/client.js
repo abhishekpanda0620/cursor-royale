@@ -9,7 +9,7 @@ import { SITES, paintSite } from './sites.js';
 import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
 import { createClock, createLead } from './lead.js';
-import { isMuted, setMuted, sound } from './sound.js';
+import { isMuted, setAway, setMuted, sound } from './sound.js';
 import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, windowAt, xInReach } from './touch.js';
 import { ORDINAL, nameList, readStats, record, standings, titleFor } from './stats.js';
 
@@ -2320,6 +2320,10 @@ $('sound').addEventListener('click', () => {
   sound('pickup');
 });
 showSound();
+// Phones keep a page alive after switching apps or closing the tab view, and a room goes on without it.
+document.addEventListener('visibilitychange', () => setAway(document.hidden));
+addEventListener('pagehide', () => setAway(true));
+addEventListener('pageshow', () => setAway(document.hidden));
 
 let resizing = 0;
 function refit() { // the picture stretches while dragging, and is redone after

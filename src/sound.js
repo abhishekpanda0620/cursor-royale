@@ -5,6 +5,7 @@ let audio = null; // made at the first sound after a click, as browsers require
 let out = null;
 let hiss = null; // a quarter second of noise, shared by every rumble and thud
 let muted = read();
+let away = false; // the page is hidden or closed
 
 function read() {
   try {
@@ -16,10 +17,20 @@ function read() {
 
 export const isMuted = () => muted;
 
+/** Stops the audio itself, so that notes already on their way are cut off too. */
+function settle() {
+  const change = muted || away ? audio?.suspend() : audio?.resume();
+  change?.catch(() => {}); // refused while closing, or until the next touch
+}
+
+export function setAway(value) {
+  away = value;
+  settle();
+}
+
 export function setMuted(value) {
   muted = value;
-  if (muted) audio?.suspend();
-  else audio?.resume();
+  settle();
   try {
     localStorage.setItem(KEY, muted ? '1' : '0');
   } catch { /* it still works for this visit */ }
@@ -199,6 +210,6 @@ const SOUNDS = {
 /** detail is what the sound needs to know, such as seconds left. */
 export function sound(name, detail) {
   try {
-    if (!muted && ready()) SOUNDS[name]?.(detail);
+    if (!muted && !away && ready()) SOUNDS[name]?.(detail);
   } catch { /* a device without sound can still play */ }
 }
