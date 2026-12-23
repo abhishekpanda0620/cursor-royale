@@ -1,6 +1,7 @@
 // The one-line advice under the toolbar: the most useful thing to know now.
 
 import { CONFIG, clamp, closeButton, contains, flashingSection, pageRects, touch, voteChoices } from './rules.js';
+import { ORDINAL, standings } from './stats.js';
 import { SITES } from './sites.js';
 
 const NAMES = { footer: 'footer', sidebar: 'sidebar', article: 'article', hero: 'main photo', header: 'header' };
@@ -52,8 +53,9 @@ export function hint(view, meId, nameOf) {
     return say('info', view.winner === meId ? 'Match over. You win!' : `Match over. ${nameOf(view.winner)} wins.`);
   }
   if (!me.alive) {
-    const vote = voteChoices(view).length ? ' Click a section to vote for what goes next.' : '';
-    return say('info', `${howOut(me, nameOf)} You are a ghost: push weapons around${vote ? '.' : ', and vote between warnings.'}${vote}`);
+    const { place } = standings(view.players, view.time).find((p) => p.id === meId);
+    const vote = voteChoices(view).length ? 'click a section to vote it off' : 'vote between warnings';
+    return say('info', `${howOut(me, nameOf)} You came ${ORDINAL[place]}. Now a ghost: push weapons, and ${vote}.`);
   }
 
   // Dangers first.

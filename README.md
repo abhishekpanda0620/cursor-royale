@@ -4,7 +4,7 @@ A last-player-standing browser game where every player is a mouse cursor on a we
 
 **[Play it](https://cursor-royale.onrender.com/)** on a laptop, tablet or phone. The first visit can take about a minute while the free server wakes up.
 
-![Six cursors on a news page while the sidebar cracks and is about to be deleted](docs/screenshot.jpg)
+![Six cursors on a 2004 style pet website, one of them trapped under a pop-up](docs/screenshot.jpg)
 
 ## How to play
 
@@ -77,6 +77,8 @@ The rules are one pure module, shared by the browser and the server. Offline mat
 | `src/client.js` | Drawing, input and networking |
 | `src/touch.js` | What drags and taps mean on a touch screen |
 | `src/sites.js` | The five websites and their twists |
+| `src/gazette.js`, `recipes.js`, `bargains.js`, `orbit.js`, `pawfile.js` | The five websites, each painted in its own look |
+| `src/paint.js` | Shared canvas helpers |
 | `src/hints.js` | The advice line above the page |
 | `src/sound.js` | Sounds, made with Web Audio instead of audio files |
 | `src/stats.js` | Records and titles |

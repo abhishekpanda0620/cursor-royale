@@ -89,6 +89,7 @@ test('someone who is out is told what a ghost can do', () => {
   const text = see((s) => Object.assign(player(s, 'a'), { alive: false, outCause: 'swatted' })).text;
   assert.match(text, /cat/i);
   assert.match(text, /ghost.*vote/i);
+  assert.match(text, /You came \d(st|nd|rd|th)\./);
 });
 
 test('the way out of a doomed section fits what is left of the page', () => {

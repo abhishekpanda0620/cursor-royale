@@ -3,13 +3,14 @@ import {
   sofas, step, voteChoices,
 } from './rules.js';
 import {
-  BODY, HEAD, INK, MARIGOLD, SITES, SURFACE, box, paintSite, para, text,
-} from './sites.js';
+  BODY, HEAD, INK, MARIGOLD, SURFACE, box, para, text,
+} from './paint.js';
+import { SITES, paintSite } from './sites.js';
 import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
 import { isMuted, setMuted, sound } from './sound.js';
 import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from './touch.js';
-import { readStats, record, titleFor } from './stats.js';
+import { ORDINAL, readStats, record, standings, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -255,7 +256,7 @@ function loop(now) {
       if (hudFor !== demo.cur) updatePanels(demo);
       hudFor = demo.cur;
     }
-    if (!$('start').hidden && !$('basics').classList.contains('off')) drawScenes(now);
+    if (!$('start').hidden && !$('basics').hidden) drawScenes(now);
   }
 }
 
@@ -433,9 +434,8 @@ function show(id) {
   $('weapon').hidden = !session;
   $('left').hidden = !session;
   if (session) return;
-  setText('hint', IDLE_HINT[id] ?? '');
-  $('hint').className = '';
-  setText('next', SITES[site].url);
+  showHint(IDLE_HINT[id] ?? '');
+  showAddress();
   setText('countdown', '');
   $('loading').style.transform = 'scaleX(0)';
   $('address').classList.remove('warn');
@@ -611,9 +611,9 @@ function updateRoom() {
   const hosting = online.host === online.me;
   const hostName = online.members.find((m) => m.id === online.host)?.name;
   const empty = Math.max(0, CONFIG.match.fillTo - online.members.length);
-  const seats = Array.from({ length: empty }, () => ({
-    name: 'Empty place', colour: '#cfd6dc', note: 'a bot plays if nobody joins', kind: 'empty',
-  }));
+  const seats = empty ? [{
+    name: empty === 1 ? '1 empty place' : `${empty} empty places`, colour: '#cfd6dc', note: 'bots fill them', kind: 'empty',
+  }] : [];
   listPeople($('members'), online.members.map((m) => ({
     name: m.name,
     kind: m.id === online.me ? 'mine' : '',
@@ -630,7 +630,6 @@ function updateRoom() {
   $('resultNotice').textContent = waiting;
 }
 
-const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const TIPS = {
   deleted: 'Tip: a dashed box means a window lands there in under half a second. Keep moving so you are never under one.',
   pushed: 'Tip: a scrollbar moves you 150 px. Until 2:00 on the clock, stay clear of the top and bottom edges.',
@@ -668,7 +667,27 @@ function listPeople(list, rows) {
 
 function roundsWon(s, id) {
   const n = s.online ? online.series.wins[id] ?? 0 : 0;
-  return n ? ` (${n} ${n === 1 ? 'round' : 'rounds'} won)` : '';
+  return n ? `${n} ${n === 1 ? 'round' : 'rounds'} won` : '';
+}
+
+function make(tagName, className, words = '') {
+  const el = document.createElement(tagName);
+  el.className = className;
+  el.textContent = words;
+  return el;
+}
+
+/** One player's match as a trail: it stops where they were deleted, and dots show them haunting the rest. */
+function rankRow(s, p, time) {
+  const li = make('li', [p.id === s.me && 'mine', p.alive ? 'won' : 'out'].filter(Boolean).join(' '));
+  li.style.setProperty('--who', s.people[p.id].colour);
+  li.style.setProperty('--lasted', clamp(p.lastedMs / (time || 1), 0, 1));
+  const who = make('div', 'who', nameOf(s, p.id));
+  who.append(make('small', 'rounds', roundsWon(s, p.id)), make('small', 'fate', fate(s, p)));
+  const track = make('div', 'track');
+  track.append(make('i', 'trail'), make('i', 'arrow'), make('i', p.ghost ? 'haunt' : ''));
+  li.append(make('b', 'place', p.place), who, track, make('span', 'lasted', clock(p.lastedMs)));
+  return li;
 }
 
 /** How the best of five stands. */
@@ -690,18 +709,16 @@ function showResults(s) {
   const kills = players.filter((p) => p.outBy === s.me).length;
   if (tied) $('verdict').textContent = 'Nobody wins';
   else $('verdict').textContent = winner === s.me ? 'You win' : `${nameOf(s, winner)} wins`;
-  const ranked = players.slice().sort((a, b) => (b.outAt ?? Infinity) - (a.outAt ?? Infinity));
-  const me = players.find((p) => p.id === s.me);
-  // Players who went out in the same step share the better place.
-  const place = 1 + players.filter((p) => (p.outAt ?? Infinity) > (me.outAt ?? Infinity)).length;
-  $('summary').textContent = `You came ${ORDINAL[place]} of ${players.length} and deleted `
-    + `${kills || 'no'} ${kills === 1 ? 'rival' : 'rivals'}. The match lasted ${clock(time)}.`;
-  $('award').textContent = `${titleFor(matchResult(s))}. ${s.news ?? ''}`;
+  const ranked = standings(players, time);
+  const me = ranked.find((p) => p.id === s.me);
+  const rivals = `${kills || 'no'} ${kills === 1 ? 'rival' : 'rivals'}`;
+  $('summary').textContent = me.alive
+    ? `You outlasted everyone in ${clock(time)} and deleted ${rivals}.`
+    : `You came ${ORDINAL[me.place]} of ${players.length} and deleted ${rivals}. Your place was set when you went out at ${clock(me.outAt)}.`;
+  $('award').textContent = `Your title: ${titleFor(matchResult(s))}. ${s.news ?? ''}`;
   $('series').textContent = s.online ? seriesText(s) : '';
   $('tip').textContent = TIPS[me.outCause] ?? '';
-  listPeople($('ranking'), ranked.map((p) => ({
-    ...s.people[p.id], note: fate(s, p) + roundsWon(s, p.id), kind: p.id === s.me ? 'mine' : '',
-  })));
+  $('ranking').replaceChildren(...ranked.map((p) => rankRow(s, p, time)));
   if (s.online) {
     updateRoom();
   } else {
@@ -733,12 +750,31 @@ function nextRemoval(view) {
   const id = orderOf(view)[view.removed];
   if (id) {
     const left = (view.removed + 1) * removalIntervalMs - view.time;
-    return { text: `Next to go: ${SECTION_NAMES[id]}`, left, total: removalIntervalMs };
+    return { path: SECTION_NAMES[id], when: 'deleted in', left, total: removalIntervalMs };
   }
   if (view.time < barShrinkStartMs) {
-    return { text: 'Search bar starts to shrink', left: barShrinkStartMs - view.time, total: removalIntervalMs };
+    return { path: 'Search bar', when: 'shrinks in', left: barShrinkStartMs - view.time, total: removalIntervalMs };
   }
-  return { text: 'Page gone', left: barShrinkStartMs + barShrinkMs - view.time, total: barShrinkMs };
+  return { path: '', when: 'page gone in', left: barShrinkStartMs + barShrinkMs - view.time, total: barShrinkMs };
+}
+
+/** The message strip. The first sentence is what matters, so it is the loud one. */
+let hinted = '';
+function showHint(words, tone = '') {
+  $('hint').className = tone;
+  if (words === hinted) return;
+  hinted = words;
+  const [, first, rest] = words.match(/^(.*?[.!:?])(?:\s+(.*))?$/) ?? [null, words];
+  const line = make('p', '');
+  line.append(make('b', '', first), rest ? ` ${rest}` : '');
+  $('hint').replaceChildren(line);
+}
+
+/** The address bar holds the address of whatever is deleted next. */
+function showAddress(path = '', when = '') {
+  setText('host', `${SITES[site].url}/`);
+  setText('path', path.toLowerCase().replace(' ', '-'));
+  setText('when', when);
 }
 
 let heldShown;
@@ -791,14 +827,14 @@ const isLeader = (s, id) => Boolean(s.online && online?.crown === id);
 /** The panels beside the arena: who is in, and what goes when. */
 function updatePanels(s) {
   if ($('sidePlayers').hidden) return;
-  const doing = { popup: 'Has a pop-up', scrollbar: 'Has a scrollbar', spinner: 'Has a spinner' };
+  const doing = { popup: 'Pop-up', scrollbar: 'Scrollbar', spinner: 'Spinner' };
   const rows = s.cur.players.map((p) => {
-    let state = doing[p.weapon] ?? 'Unarmed';
-    if (!p.alive) state = fate(s, p);
-    else if (p.trapped) state = 'Trapped!';
+    let state = doing[p.weapon] ?? '';
+    if (!p.alive) state = 'Out';
+    else if (p.trapped) state = 'Trapped';
     const kind = [!p.alive && 'gone', p.trapped && 'stuck', p.id === s.me && 'mine'].filter(Boolean).join(' ');
     const { name, colour } = s.people[p.id];
-    return { name: isLeader(s, p.id) ? `👑 ${name}` : name, colour, state, kind };
+    return { name: isLeader(s, p.id) ? `♛ ${name}` : name, colour, state, kind };
   });
   refresh('players', JSON.stringify(rows), () => {
     $('playerList').replaceChildren(...rows.map((r) => {
@@ -856,9 +892,8 @@ function updateHud(s) {
   $('weapon').hidden = !me.alive;
   const now = hint(s.cur, s.me, (id) => nameOf(s, id));
   s.tone = now.tone;
-  setText('hint', wording(now.text));
-  $('hint').className = now.tone;
-  setText('next', next.text);
+  showHint(wording(now.text), now.tone);
+  showAddress(next.path, next.when);
   setText('countdown', clock(next.left));
   const alive = s.cur.players.filter((p) => p.alive).length;
   setText('leftText', `${alive} ${alive === 1 ? 'player' : 'players'} left`);
@@ -892,14 +927,14 @@ function otherSite() {
 
 function setSite(look) {
   site = look % SITES.length;
-  if (!session) setText('next', SITES[site].url);
+  if (!session) showAddress();
   printPage();
 }
 
 function printPage() {
   const g = page.getContext('2d');
   g.setTransform(scale, 0, 0, scale, 0, 0);
-  paintSite(g, SITES[site], scale);
+  paintSite(g, SITES[site]);
 }
 
 /** Fits the arena, and gives any room left beside it to the side panels. */
@@ -1225,23 +1260,22 @@ function drawShout(now) {
     shout = null;
     return;
   }
-  const slam = calm.matches ? 1 : 1 + 0.9 * (1 - clamp(age / 130, 0, 1));
+  const slam = calm.matches ? 1 : 1 + 0.5 * (1 - clamp(age / 110, 0, 1));
   ctx.save();
-  ctx.globalAlpha = clamp((shout.ms - age) / 350, 0, 1);
-  ctx.translate(W / 2, 300);
-  ctx.rotate(-0.03);
-  ctx.font = `800 100px ${HEAD}`;
-  const size = slam * Math.min(1, (W * 0.88) / ctx.measureText(shout.label).width);
+  ctx.globalAlpha = clamp((shout.ms - age) / 200, 0, 1);
+  ctx.translate(W / 2, 270);
+  ctx.font = `800 64px ${HEAD}`;
+  const wide = ctx.measureText(shout.label).width + 72;
+  const size = slam * Math.min(1.5, big, (W * 0.92) / wide);
   ctx.scale(size, size);
-  ctx.textAlign = 'center';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 30;
-  ctx.strokeStyle = INK;
-  ctx.strokeText(shout.label, 0, 0);
-  ctx.lineWidth = 16;
-  ctx.strokeStyle = shout.colour === INK ? MARIGOLD : '#ffffff';
-  ctx.strokeText(shout.label, 0, 0);
-  text(ctx, shout.label, 0, 0, ctx.font, shout.colour === MARIGOLD ? INK : shout.colour, 'center');
+  const slab = (x, y, w, h, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+  };
+  slab(-wide / 2 + 9, -45, wide, 108, INK);
+  slab(-wide / 2, -54, wide, 108, INK);
+  slab(-wide / 2 + 5, -49, wide - 10, 98, shout.colour);
+  text(ctx, shout.label, 0, 22, ctx.font, shout.colour === MARIGOLD ? INK : '#ffffff', 'center');
   ctx.restore();
 }
 
@@ -1570,6 +1604,10 @@ const WINDOW_TEXT = [
   ['Newsletter', 'Leaving already? Take 11 emails'],
   ['Cookie notice', 'We value your privacy at £3.20'],
   ['System warning', 'Your mouse may be a real mouse'],
+  ['Update ready', 'Restart now, or in 4 minutes'],
+  ['Location', 'This page would like to know where you are'],
+  ['Survey', 'How was your last survey?'],
+  ['Low disk space', 'Delete something you love'],
 ];
 
 /** A window drops in with a bounce the first moment it is seen. */
@@ -1586,13 +1624,13 @@ function drawLanding(s, w, me, now) {
 }
 
 function drawWindow(s, w, me) {
-  const [title, message] = WINDOW_TEXT[w.id % WINDOW_TEXT.length];
+  const [title, message] = WINDOW_TEXT[(w.id + (s.look ?? 0) * 4) % WINDOW_TEXT.length]; // starts elsewhere each match
   const colour = s.people[w.owner]?.colour ?? INK;
   ctx.globalAlpha = 0.93;
-  box(ctx, w.x + 6, w.y + 8, w.w, w.h, 'rgb(0 0 0 / 0.3)', 8);
-  box(ctx, w.x, w.y, w.w, w.h, '#ffffff', 8);
+  box(ctx, w.x + 6, w.y + 8, w.w, w.h, 'rgb(0 0 0 / 0.3)', 2);
+  box(ctx, w.x, w.y, w.w, w.h, '#ffffff', 2);
   ctx.globalAlpha = 1;
-  box(ctx, w.x, w.y, w.w, 32, colour, [8, 8, 0, 0]);
+  box(ctx, w.x, w.y, w.w, 32, colour, [2, 2, 0, 0]);
   text(ctx, title, w.x + 10, w.y + 21, `bold 14px ${BODY}`, '#ffffff');
   para(ctx, message, w.x + 14, w.y + 62, w.w - 28, 21, `15px ${BODY}`, INK);
   // Time left before the window goes away by itself.
@@ -1600,12 +1638,12 @@ function drawWindow(s, w, me) {
   ctx.lineWidth = 2;
   ctx.strokeStyle = INK;
   ctx.beginPath();
-  ctx.roundRect(w.x, w.y, w.w, w.h, 8);
+  ctx.roundRect(w.x, w.y, w.w, w.h, 2);
   ctx.stroke();
 
   const x = closeButton(w);
   const reachable = me && !me.trapped && Math.hypot(x.x - me.x, x.y - me.y) <= CONFIG.popup.closeReach;
-  box(ctx, x.x - 13, x.y - 13, 26, 26, ALARM, 5);
+  box(ctx, x.x - 13, x.y - 13, 26, 26, ALARM, 1);
   if (reachable) {
     ctx.lineWidth = 5;
     ctx.strokeStyle = MARIGOLD;
@@ -1974,6 +2012,8 @@ function freeScenes() {
 }
 
 function drawScenes(now) {
+  const real = big;
+  big = 1; // the scenes are close-ups already
   for (const el of document.querySelectorAll('[data-scene]')) {
     const wide = Math.round(el.clientWidth * Math.min(devicePixelRatio || 1, 1.5));
     const high = Math.round((wide * SCENE.h) / SCENE.w);
@@ -1989,18 +2029,27 @@ function drawScenes(now) {
       ctx.globalAlpha = 1;
     });
   }
+  big = real;
 }
 
-// The start screen's guide: tabs, weapon icons and the list of websites.
-const tabs = [...document.querySelectorAll('[data-tab]')];
-for (const tab of tabs) {
-  tab.addEventListener('click', () => {
-    for (const t of tabs) t.setAttribute('aria-pressed', String(t === tab));
-    for (const panel of document.querySelectorAll('[data-panel]')) {
-      panel.classList.toggle('off', panel.dataset.panel !== tab.dataset.tab);
-    }
-  });
-}
+// The start screen's guide: the basics, or everything else.
+$('more').addEventListener('click', () => {
+  const more = $('rules').hidden;
+  $('rules').hidden = !more;
+  $('basics').hidden = more;
+  $('more').textContent = more ? 'Back to the basics' : 'More rules';
+  if (more) freeScenes();
+});
+
+// Like any bad pop-up, closing it only makes another one.
+const REPLIES = ['Nice try', 'This one does not close', 'Now there are more of them', 'Trap somebody first', 'Are you sure you want to stay?'];
+let tries = 0;
+$('closeStart').addEventListener('click', () => {
+  $('startTitle').textContent = REPLIES[tries++ % REPLIES.length];
+  const copies = $('copies');
+  if (copies.childElementCount < 9) copies.append(document.createElement('i'));
+});
+
 for (const el of document.querySelectorAll('[data-icon]')) {
   drawOn(el.getContext('2d'), () => drawIcon(el.dataset.icon, 34, 30, 1.35));
 }
@@ -2051,8 +2100,7 @@ if (phone.matches && document.fullscreenEnabled) {
 }
 
 function showSound() {
-  $('sound').textContent = isMuted() ? 'Sound off' : 'Sound on';
-  $('sound').dataset.icon = isMuted() ? '🔇' : '🔊';
+  $('sound').title = isMuted() ? 'Sound is off' : 'Sound is on';
   $('sound').setAttribute('aria-pressed', String(!isMuted()));
 }
 $('sound').addEventListener('click', () => {

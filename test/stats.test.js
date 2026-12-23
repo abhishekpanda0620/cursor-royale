@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY, readStats, record, titleFor } from '../src/stats.js';
+import { EMPTY, readStats, record, titleFor, standings } from '../src/stats.js';
 
 const match = (more) => ({ won: false, kills: 0, scrolled: 0, closeCalls: 0, survivedMs: 60000, cause: 'deleted', ...more });
 
@@ -27,4 +27,22 @@ test('a title fits what the player did', () => {
   assert.equal(titleFor(match({ won: true, cause: null })), 'Innocent Bystander');
   assert.equal(titleFor(match({ cause: 'swatted' })), 'Cat Toy');
   assert.ok(titleFor(match()).length > 0);
+});
+
+test('the ranking goes by how long each player lasted, and ties share the better place', () => {
+  const rows = standings([
+    { id: 'a', outAt: 30000 }, { id: 'b', outAt: null }, { id: 'c', outAt: 60000 }, { id: 'd', outAt: 60000 },
+  ], 90000);
+  assert.deepEqual(rows.map((r) => [r.id, r.place, r.lastedMs]), [
+    ['b', 1, 90000], ['c', 2, 60000], ['d', 2, 60000], ['a', 4, 30000],
+  ]);
+});
+
+test('time spent as a ghost does not improve a place', () => {
+  const out = { id: 'a', outAt: 30000 };
+  const rival = { id: 'b', outAt: 40000 };
+  const plain = standings([out, rival], 90000);
+  const haunting = standings([{ ...out, ghost: true }, rival], 90000);
+  assert.deepEqual(haunting.map((r) => [r.id, r.place]), plain.map((r) => [r.id, r.place]));
+  assert.equal(haunting[1].lastedMs, 30000);
 });
