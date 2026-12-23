@@ -10,7 +10,7 @@ import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
 import { createClock, createLead } from './lead.js';
 import { isMuted, setMuted, sound } from './sound.js';
-import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from './touch.js';
+import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, windowAt, xInReach } from './touch.js';
 import { ORDINAL, nameList, readStats, record, standings, titleFor } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,6 +33,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const mouse = { x: W / 2, y: H / 2, moved: false };
 let touched = false; // the last input was a finger
 let finger = null; // the steering finger: { id, x, y, clientX, clientY, at, moved }
+let chase = null; // the id of the window that was tapped: the arrow runs to its X
 let goal = null; // where the finger last pointed, in the world
 let here = { x: W / 2, y: H / 2 }; // where this player's arrow was last drawn
 let demo = null; // a bots-only match shown behind the start screen and lobby
@@ -131,9 +132,16 @@ function onlineSession(match) {
 
 function target(s) {
   if (touched) {
+    const chased = chase && s.cur.popups.find((w) => w.id === chase);
+    if (chased) {
+      goal = closeButton(chased);
+      return goal;
+    }
+    chase = null;
     if (finger && (finger.moved || performance.now() - finger.at > TOUCH.holdMs)) {
       const at = toWorld({ clientX: finger.clientX, clientY: finger.clientY - liftFor(finger.clientY, innerHeight) });
-      goal = magnet(s.cur, s.me, at, TOUCH.magnet / fit);
+      const under = windowAt(s.cur, s.me, [toWorld(finger), at]);
+      goal = under ? closeButton(under) : magnet(s.cur, s.me, at, TOUCH.magnet / fit);
     }
     if (goal) return goal;
   } else if (mouse.moved) return { x: mouse.x, y: mouse.y };
@@ -193,6 +201,7 @@ function react(s, e, now) {
     callOut(`Ghosts chose: ${SECTION_NAMES[e.section]}`, ALARM, now);
     sound('voted');
   } else if (['remove', 'swat', 'scroll', 'slow', 'drop', 'close'].includes(e.type)) sound(e.type);
+  else if (e.type === 'erase') sound('scroll');
   else if (mine && (e.type === 'pickup' || e.type === 'block')) sound(e.type);
   if (e.type !== 'out') return;
   const left = s.cur.players.filter((p) => p.alive).length;
@@ -250,6 +259,7 @@ function play(next) {
   leaving = 0;
   session = next;
   finger = null;
+  chase = null;
   goal = null;
   demo = null;
   setSite(next.look);
@@ -369,8 +379,8 @@ function toWorld(e) {
   };
 }
 
-function fire(at) {
-  session.click({ x: at.x, y: at.y });
+function fire(at, close = false) {
+  session.click({ x: at.x, y: at.y, close });
   addEffect(session, { type: 'tap', id: session.me, x: at.x, y: at.y }, performance.now());
 }
 /** The latest update with this player's arrow where it is drawn, which is where the server will soon have it. */
@@ -385,7 +395,7 @@ function closeNearX(s, now) {
   const x = xInReach(asDrawn(s), s.me);
   if (!x) return;
   closedAt = now;
-  fire(x);
+  fire(x, true);
 }
 
 /** The attack button for the other thumb. It says what it will do, and aims by itself. */
@@ -415,7 +425,13 @@ function pressFire(e, dir) {
 $('fireUp').addEventListener('pointerdown', (e) => pressFire(e, -1));
 $('fireDown').addEventListener('pointerdown', (e) => pressFire(e, 1));
 
-const fireTap = (e) => fire(snapTap(session.cur, session.me, toWorld(e), TOUCH.snap / fit));
+/** A tap on a window with a rival under it goes and closes it. Any other tap uses the weapon. */
+function fireTap(e) {
+  const at = toWorld(e);
+  const tapped = windowAt(session.cur, session.me, [at], TOUCH.edge / fit);
+  if (tapped) chase = tapped.id;
+  else fire(snapTap(session.cur, session.me, at, TOUCH.snap / fit));
+}
 
 addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'touch') {
@@ -456,7 +472,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const IDLE_HINT = {
   start: phone.matches
-    ? 'Your arrow runs to your finger. Turn your phone sideways for a bigger page.'
+    ? 'Best on a computer with a mouse. On a phone, turn it sideways for a bigger page.'
     : 'Pick a name and start. You need a mouse and about two minutes.',
   lobby: 'Waiting in the room. The match has not started yet.',
 };
@@ -482,14 +498,19 @@ const myName = () => $('name').value.trim().slice(0, CONFIG.match.maxName) || 'P
 
 $('startForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  // Enter in the code box presses the form's first button, so the box itself decides.
-  if (e.submitter?.id === 'joinCode' || document.activeElement === $('code')) {
+  const pressed = e.submitter?.id ?? (linkedRoom() ? 'joinRoom' : 'playBots'); // old Safari does not say
+  if (pressed === 'joinCode') {
     joinTyped();
-  } else if (e.submitter?.id === 'joinRoom' && linkedRoom()) {
+  } else if (pressed === 'joinRoom' && linkedRoom()) {
     enterRoom({ t: 'join', room: linkedRoom(), name: myName() });
   } else {
     play(offlineSession(myName()));
   }
+});
+$('code').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault(); // or it would press the form's first button, which plays against bots
+  joinTyped();
 });
 $('haveCode').addEventListener('click', () => {
   askForCode(true);
@@ -1886,7 +1907,7 @@ function drawAim(me) {
 
 // ----------------------------------------------------------------- effects
 
-const LASTS = { land: 350, close: 300, out: 900, scroll: 450, remove: 2000, pickup: 400, tap: 260, confetti: 9000, slow: 500, block: 500, closeCall: 700, swat: 450 };
+const LASTS = { land: 350, close: 300, out: 900, scroll: 450, remove: 2000, pickup: 400, tap: 260, confetti: 9000, slow: 500, block: 500, closeCall: 700, swat: 450, erase: 700 };
 
 function addEffect(s, e, now) {
   // Labels of players deleted side by side go one above the other.
@@ -2053,6 +2074,15 @@ const EFFECTS = {
     ctx.globalAlpha = 1 - t;
     ring(e.x + 12, e.y + 24, 40 + 50 * t, '#3aa7ff', 9);
     tag('Blocked!', clamp(e.x, 70, W - 70), Math.max(24, e.y - 24 - 26 * t), '#1779d1');
+  },
+  erase(e, t) { // the weapon breaks into pixels that drift off
+    ctx.globalAlpha = 1 - t;
+    for (let i = 0; i < 12; i++) {
+      const angle = i * 2.4;
+      const r = 12 + (i % 4) * 9 + (calm.matches ? 0 : 60 * t);
+      box(ctx, e.x + Math.cos(angle) * r - 5, e.y + Math.sin(angle) * r - 5, 10, 10, i % 3 ? MARIGOLD : INK);
+    }
+    tag(`${e.name} erased it`, clamp(e.x, 110, W - 110), Math.max(24, e.y - 34 - 26 * t), e.colour);
   },
   closeCall(e, t) {
     ctx.globalAlpha = 1 - t;
@@ -2302,3 +2332,7 @@ goHome();
 const seat = linkedRoom() && sessionStorage.getItem(seatKey(linkedRoom()));
 if (seat) enterRoom({ t: 'rejoin', room: linkedRoom(), token: seat }); // the page was reloaded
 requestAnimationFrame(loop);
+
+// A button pressed while this was still loading: index.html kept it.
+const early = window.ready();
+if (early && !online && !(early.id === 'playBots' && linkedRoom())) early.click();

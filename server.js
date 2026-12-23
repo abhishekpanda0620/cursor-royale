@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,22 @@ const FILES = new Map([
   ['/src/client.js', ['src/client.js', JS]],
 ]);
 
+/** The page may run its own files and its one inline script, and nothing from anywhere else. */
+function pagePolicy(html) {
+  const inline = html.toString().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const hash = createHash('sha256').update(inline).digest('base64');
+  return [
+    "default-src 'none'",
+    `script-src 'self' 'sha256-${hash}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self' ws: wss:", // older Safari does not count a WebSocket as 'self'
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
 async function serveFile(req, res) {
   const reply = (status, text) => {
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -43,13 +59,19 @@ async function serveFile(req, res) {
   if (!file) return reply(404, 'Not found');
   try {
     const body = await readFile(new URL(file[0], import.meta.url));
-    res.writeHead(200, {
+    // Lets a browser that already has this version skip the download.
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 20)}"`;
+    const same = req.headers['if-none-match']?.replace(/^W\//, '') === etag;
+    res.writeHead(same ? 304 : 200, {
       'Content-Type': file[1],
+      ETag: etag,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      'Strict-Transport-Security': 'max-age=31536000', // ignored by browsers on plain http
+      ...(file[1] === HTML && { 'Content-Security-Policy': pagePolicy(body) }),
       'Referrer-Policy': 'no-referrer',
     });
-    res.end(req.method === 'HEAD' ? undefined : body);
+    res.end(same || req.method === 'HEAD' ? undefined : body);
   } catch {
     reply(500, 'Could not read the file');
   }
@@ -339,10 +361,15 @@ export function createGameServer(options = {}) {
     ['create', (client, msg) => {
       const name = cleanName(msg.name);
       const level = msg.level === undefined ? 'normal' : readLevel(msg.level);
+      const mine = [...rooms.values()].filter((r) => r.address === client.address).length;
+      if (rooms.size >= net.maxRooms || mine >= net.roomsPerAddress) {
+        throw new Refusal('busy', 'Too many rooms are open right now. Try again in a minute, or play against bots.');
+      }
       let code = newCode();
       while (rooms.has(code)) code = newCode();
       const room = new Room(code, net, tickMs, (r) => rooms.delete(r.code));
       room.level = level;
+      room.address = client.address;
       rooms.set(room.code, room);
       enter(client, room, room.join(client.socket, name));
     }],
@@ -360,7 +387,7 @@ export function createGameServer(options = {}) {
       member.input = readPoint(msg);
       member.heard = Number.isSafeInteger(msg.n) ? msg.n : null;
     }],
-    ['click', ({ member }, msg) => { member.click = readPoint(msg); }],
+    ['click', ({ member }, msg) => { member.click = { ...readPoint(msg), close: msg.close === true }; }],
     ['level', ({ room, member }, msg) => room.setLevel(member, msg.level)],
     ['start', ({ room, member }) => room.start(member)],
     ['leave', (client) => {
@@ -393,8 +420,25 @@ export function createGameServer(options = {}) {
     }
   }
 
-  wss.on('connection', (socket) => {
-    const client = { socket, room: null, member: null, recent: [], wrongCodes: 0 };
+  const clients = new Map(); // address -> how many connections it has
+  wss.on('connection', (socket, req) => {
+    // Render's proxy puts the player's address in these headers. Used for limits only, never stored.
+    const address = req.headers['cf-connecting-ip'] ?? req.headers['x-forwarded-for']?.split(',')[0].trim()
+      ?? req.socket.remoteAddress;
+    const count = clients.get(address) ?? 0;
+    if (wss.clients.size > net.maxClients || count >= net.clientsPerAddress) {
+      console.warn('Refused a connection: too many are open.');
+      socket.on('error', () => {});
+      socket.close(1013, 'Too many connections');
+      return;
+    }
+    clients.set(address, count + 1);
+    socket.on('close', () => {
+      const left = clients.get(address) - 1;
+      if (left) clients.set(address, left);
+      else clients.delete(address);
+    });
+    const client = { address, socket, room: null, member: null, recent: [], wrongCodes: 0 };
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
     socket.on('message', (data, isBinary) => receive(client, data, isBinary));

@@ -119,6 +119,17 @@ test('the X is out of reach beyond 60 px, and the click is not spent on a weapon
   assert.equal(player(s, 'd').weapon, 'popup');
 });
 
+test('a repeated tap on an X that has already closed does not spend the weapon', () => {
+  const s = trapB();
+  const x = closeButton(s.popups[0]);
+  player(s, 'a').weapon = 'popup';
+  place(s, 'a', x.x, x.y);
+  for (let i = 0; i < 2; i++) step(s, { a: { ...x, click: { ...x, close: true } } }, 50);
+  assert.equal(player(s, 'b').alive, false);
+  assert.equal(player(s, 'a').weapon, 'popup');
+  assert.equal(s.popups.length, 0);
+});
+
 test('a trapped player cannot click the X', () => {
   const s = setup();
   place(s, 'b', 580, 540);

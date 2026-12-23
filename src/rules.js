@@ -54,7 +54,7 @@ export const CONFIG = {
     boost: 1.35,
     boostMs: 1500,
   },
-  ghost: { radius: 90, nudge: 140 }, // px, and px per second a pickup is pushed
+  ghost: { eraseEveryMs: 10000 }, // shared by all ghosts, so the living still get weapons
 
   // One of these per website, see SITES. A game without a twist has none of them.
   syrup: {
@@ -103,6 +103,10 @@ export const CONFIG = {
     messagesPerSecond: 40,
     rejoinMs: 10000,
     emptyRoomMs: 60000,
+    maxRooms: 60,
+    roomsPerAddress: 10, // an office or a school can share one address
+    maxClients: 500,
+    clientsPerAddress: 40,
   },
 };
 
@@ -150,6 +154,7 @@ export function createGame(seed, playerIds, { twist = null, extras = false, shuf
     players: [],
     pickups: [], // { id, type, x, y }
     pickupTimer: CONFIG.firstPickupMs,
+    eraseMs: 0, // until a ghost can erase a weapon again
     next: null, // the kind of weapon that drops when the timer ends
     popups: [], // { id, owner, x, y, w, h, landed, ms, trapped }
     nextId: 1,
@@ -381,18 +386,17 @@ function fly(p, input, dtMs) {
   p.y = clamp(p.y + (input.y - p.y) * k, 0, CONFIG.world.h);
 }
 
-/** Players who are out fly anywhere, push pickups about and vote. */
+/** Players who are out fly anywhere, erase weapons by touch and vote. */
 function haunt(state, p, input, dtMs) {
   p.ghost = Number.isFinite(input?.x) && Number.isFinite(input?.y);
   if (!p.ghost) return;
   fly(p, input, dtMs);
-  for (const item of state.pickups) {
-    const gap = Math.hypot(item.x - p.x, item.y - p.y);
-    if (gap > CONFIG.ghost.radius) continue;
-    const push = (CONFIG.ghost.nudge * dtMs) / 1000;
-    const x = item.x + (gap ? (item.x - p.x) / gap : 1) * push;
-    const y = item.y + (gap ? (item.y - p.y) / gap : 0) * push;
-    if (isOnPage(state, x, y)) Object.assign(item, { x, y });
+  const touched = state.eraseMs > 0 ? null
+    : state.pickups.find((k) => Math.hypot(k.x - p.x, k.y - p.y) <= CONFIG.pickupRadius);
+  if (touched) {
+    state.pickups = state.pickups.filter((k) => k !== touched);
+    state.eraseMs = CONFIG.ghost.eraseEveryMs;
+    state.events.push({ type: 'erase', id: p.id, x: touched.x, y: touched.y });
   }
   const at = input.click;
   if (!at) return;
@@ -576,6 +580,7 @@ function handleClick(state, p, at) {
     if (popup) closePopup(state, p, popup);
     return;
   }
+  if (at.close) return; // meant for an X that has just gone, not for the weapon
   if (p.weapon === 'popup') {
     p.weapon = null;
     placePopup(state, p, at);
@@ -713,6 +718,7 @@ export function step(state, inputs, dtMs) {
   state.events = [];
   if (state.over) return state;
   state.time += dtMs;
+  state.eraseMs = Math.max(0, state.eraseMs - dtMs);
   countVotes(state);
   removeSections(state);
   dropScrollbars(state);
@@ -793,6 +799,7 @@ export function snapshot(state) {
       outCause: p.outCause,
     })),
     pickups: state.pickups.map((k) => ({ ...k, x: round(k.x), y: round(k.y) })),
+    eraseMs: state.eraseMs,
     next: state.next, // the kind only: where and when stay secret
     popups: state.popups.map(({ trapped, near, ...w }) => ({ ...w, x: round(w.x), y: round(w.y) })),
     events: state.events,

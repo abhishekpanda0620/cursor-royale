@@ -198,5 +198,7 @@ const SOUNDS = {
 
 /** detail is what the sound needs to know, such as seconds left. */
 export function sound(name, detail) {
-  if (!muted && ready()) SOUNDS[name]?.(detail);
+  try {
+    if (!muted && ready()) SOUNDS[name]?.(detail);
+  } catch { /* a device without sound can still play */ }
 }

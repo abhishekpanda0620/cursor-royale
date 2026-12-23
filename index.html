@@ -6,6 +6,53 @@
 <meta name="theme-color" content="#e9edf2">
 <title>Cursor Royale</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%232457d6' d='M0 0h16v1h-16zM0 1h3v1h-3zM5 1h11v1h-11zM0 2h3v1h-3zM6 2h10v1h-10zM0 3h3v1h-3zM7 3h9v1h-9zM0 4h3v1h-3zM8 4h8v1h-8zM0 5h3v1h-3zM9 5h7v1h-7zM0 6h3v1h-3zM10 6h6v1h-6zM0 7h3v1h-3zM11 7h5v1h-5zM0 8h3v1h-3zM12 8h3v1h-3zM0 9h3v1h-3zM12 9h2v1h-2zM0 10h3v1h-3zM10 10h3v1h-3zM0 11h3v1h-3zM6 11h1v1h-1zM11 11h1v1h-1zM0 12h3v1h-3zM5 12h2v1h-2zM11 12h1v1h-1zM0 13h8v1h-8zM10 13h1v1h-1zM0 14h10v1h-10zM0 15h9v1h-9z'/%3E%3Cpath fill='%23141a23' d='M3 1h2v1h-2zM3 2h1v1h-1zM5 2h1v1h-1zM3 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM7 4h1v1h-1zM3 5h1v1h-1zM8 5h1v1h-1zM3 6h1v1h-1zM9 6h1v1h-1zM3 7h1v1h-1zM10 7h1v1h-1zM3 8h1v1h-1zM11 8h1v1h-1zM3 9h1v1h-1zM8 9h4v1h-4zM3 10h1v1h-1zM6 10h1v1h-1zM9 10h1v1h-1zM3 11h1v1h-1zM5 11h1v1h-1zM7 11h1v1h-1zM10 11h1v1h-1zM3 12h2v1h-2zM7 12h1v1h-1zM10 12h1v1h-1zM8 13h2v1h-2z'/%3E%3Cpath fill='%23fff' d='M4 2h1v1h-1zM4 3h2v1h-2zM4 4h3v1h-3zM4 5h4v1h-4zM4 6h5v1h-5zM4 7h6v1h-6zM4 8h7v1h-7zM4 9h4v1h-4zM4 10h2v1h-2zM7 10h2v1h-2zM4 11h1v1h-1zM8 11h2v1h-2zM8 12h2v1h-2z'/%3E%3Cpath fill='%23d92d3a' d='M15 9h1v1h-1zM13 11h1v1h-1zM15 12h1v1h-1zM12 13h1v1h-1zM15 14h1v1h-1zM11 15h1v1h-1zM13 15h1v1h-1z'/%3E%3C/svg%3E">
+<link rel="modulepreload" href="/src/bargains.js">
+<link rel="modulepreload" href="/src/bots.js">
+<link rel="modulepreload" href="/src/client.js">
+<link rel="modulepreload" href="/src/gazette.js">
+<link rel="modulepreload" href="/src/hints.js">
+<link rel="modulepreload" href="/src/lead.js">
+<link rel="modulepreload" href="/src/orbit.js">
+<link rel="modulepreload" href="/src/paint.js">
+<link rel="modulepreload" href="/src/pawfile.js">
+<link rel="modulepreload" href="/src/recipes.js">
+<link rel="modulepreload" href="/src/rules.js">
+<link rel="modulepreload" href="/src/sites.js">
+<link rel="modulepreload" href="/src/sound.js">
+<link rel="modulepreload" href="/src/stats.js">
+<link rel="modulepreload" href="/src/touch.js">
+<script>
+  // Phones from about 2021 lack these.
+  Object.hasOwn ??= (o, key) => Object.prototype.hasOwnProperty.call(o, key);
+  Array.prototype.at ??= function at(i) { return this[i < 0 ? this.length + i : i]; };
+  CanvasRenderingContext2D.prototype.roundRect ??= function roundRect(x, y, w, h, r) {
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+  };
+
+  // On a slow connection the buttons show before the game has loaded. Without this, a press
+  // would make the browser submit the form, reload the page and start loading all over again.
+  let early = null;
+  const label = (text) => { if (early) [early.textContent, early.was] = [text, early.textContent]; };
+  const tooEarly = (e) => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    e.preventDefault();
+    if (early) label(early.was);
+    early = button;
+    label('Loading…');
+  };
+  addEventListener('click', tooEarly, true);
+  window.ready = () => { // called by client.js, once
+    removeEventListener('click', tooEarly, true);
+    if (early) label(early.was);
+    return early;
+  };
+</script>
 <style>
   :root {
     --ink: #141a23;
@@ -492,7 +539,7 @@
     <button id="full" aria-label="Full screen" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg></button>
     <button id="sound" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="solid" d="M1 7h4l5-5v16l-5-5H1z"/><path class="on" d="M13 7v6M17 4v12"/><path class="off" d="m13 7 6 6M19 7l-6 6"/></svg></button>
   </header>
-  <div id="hint" role="status">Pick a name and start. You need a mouse and about two minutes.</div>
+  <div id="hint" role="status">Pick a name and start. A match takes about two minutes.</div>
 
   <main id="stage">
     <canvas id="canvas" aria-label="Game arena: a news page seen from above"></canvas>
@@ -561,7 +608,7 @@
             <li>
               <canvas data-scene="close" aria-hidden="true"></canvas>
               <div><h3>3. Close the window</h3>
-              <p data-touch="Run to the red X. It closes when you reach it, and everyone inside is deleted.">Run to the red X and click it. Everyone inside is deleted.</p></div>
+              <p data-touch="Tap the window. Your arrow runs to the red X and closes it, and everyone inside is deleted.">Run to the red X and click it. Everyone inside is deleted.</p></div>
             </li>
             <li>
               <canvas data-scene="red" aria-hidden="true"></canvas>
@@ -583,7 +630,7 @@
             <ul class="twists" id="twists"></ul>
             <h2>Ghosts and rooms</h2>
             <ul class="twists">
-            <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and push weapons towards or away from the others.</p></li>
+            <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and touch a weapon to erase it. All ghosts share this, and it takes 10 seconds to recharge.</p></li>
             <li><h3>The last safe spot</h3><p>Sections go in a different order every match. The dashed yellow frame on the page map shows which bit of the page goes last.</p></li>
             <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. Two kinds are never on the ballot: the one with the last safe spot, and any that would split the page in two. Votes close when the red warning starts.</p></li>
             <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown. The host picks how good the bots are.</p></li>

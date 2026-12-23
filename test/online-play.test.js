@@ -201,3 +201,19 @@ test('every update says which mouse report it used, so the screen knows what is 
   const later = await a.next(is('state'));
   assert.equal(later.heard[a.me.you], null);
 });
+
+test('the server passes on that a click is only for closing', async (t) => {
+  const { game, port } = await start(t);
+  const a = await host(port);
+  a.send({ t: 'start' });
+  await a.wait(is('state'));
+  const { game: s } = game.rooms.get(a.me.room);
+  const me = s.players.find((p) => p.id === a.me.you);
+  me.weapon = 'scrollbar';
+  a.send({ t: 'click', x: 800, y: 0, close: true });
+  await sleep(200);
+  assert.equal(me.weapon, 'scrollbar');
+  a.send({ t: 'click', x: 800, y: 0 });
+  await sleep(200);
+  assert.notEqual(me.weapon, 'scrollbar');
+});

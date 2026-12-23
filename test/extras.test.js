@@ -149,20 +149,36 @@ const ghostGame = (options) => {
   return s;
 };
 
-test('a ghost flies freely, nudges pickups along the page, and cannot collect or fight', () => {
+test('a ghost flies freely and cannot collect or fight', () => {
   const s = ghostGame();
   player(s, 'a').weapon = 'popup';
-  s.pickups = [{ id: 1, type: 'popup', x: 340, y: 600 }];
   run(s, 500, { a: { x: 320, y: 600, click: { x: 900, y: 600 } } });
-  assert.ok(s.pickups[0].x > 345, 'pushed away');
   assert.equal(s.popups.length, 0);
   run(s, 3000, { a: { x: 1600, y: 1000 } });
   assert.deepEqual([player(s, 'a').x, player(s, 'a').y], [1600, 1000]);
-  s.pickups = [{ id: 1, type: 'popup', x: 1598, y: 990 }];
-  run(s, 2000, { a: { x: 1560, y: 960 } });
-  assert.ok(s.pickups[0].x <= 1600 && s.pickups[0].y <= 1000, 'stays on the page');
   assert.equal(snapshot(s).players[0].ghost, true);
   assert.equal(snapshot(s).players[1].ghost, false);
+});
+
+test('a ghost erases a weapon by touching it, then all ghosts have to wait', () => {
+  const s = ghostGame();
+  Object.assign(player(s, 'd'), { alive: false, outAt: 0, outCause: 'removed' });
+  const drop = () => { s.pickups = [{ id: 1, type: 'popup', x: 400, y: 600 }, { id: 2, type: 'spinner', x: 900, y: 500 }]; };
+  place(s, 'a', 300, 600);
+  place(s, 'd', 900, 300);
+  drop();
+  const events = step(s, { a: { x: 300, y: 600 } }, 50).events;
+  assert.deepEqual([s.pickups.length, events.length], [2, 0], 'not from a distance');
+  const erased = run(s, 200, { a: { x: 400, y: 600 } }).filter((e) => e.type === 'erase');
+  assert.deepEqual(erased.map((e) => [e.id, e.x, e.y]), [['a', 400, 600]]);
+  assert.deepEqual(s.pickups.map((k) => k.id), [2]);
+  assert.ok(snapshot(s).eraseMs > 0);
+  drop();
+  run(s, 1000, { a: { x: 400, y: 600 }, d: { x: 900, y: 500 } });
+  assert.equal(s.pickups.length, 2, 'both ghosts wait');
+  s.pickupTimer = Infinity;
+  run(s, CONFIG.ghost.eraseEveryMs, { a: { x: 400, y: 600 } });
+  assert.deepEqual(s.pickups.map((k) => k.id), [2]);
 });
 
 test('ghosts vote for the next section by clicking it, and the result holds from the warning on', () => {

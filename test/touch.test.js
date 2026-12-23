@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closeButton, createGame, snapshot } from '../src/rules.js';
-import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from '../src/touch.js';
+import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, windowAt, xInReach } from '../src/touch.js';
 import { place, player } from './helpers.js';
 
 test('the arrow stays above the fingertip, but can still reach the bottom of the screen', () => {
@@ -86,6 +86,29 @@ test('an X in reach closes by itself, only when it deletes a rival and this play
   assert.equal(xInReach(trappedNear(X.x + 200), 'a'), null);
   assert.equal(xInReach(trappedNear(X.x + 40, (s) => { s.popups[0].trapped = []; }), 'a'), null);
   assert.equal(xInReach(trappedNear(X.x - 30, (s) => { Object.assign(s.popups[0], { owner: 'c', trapped: ['a', 'b'] }); }), 'a'), null);
+});
+
+test('touching anywhere on a window with a rival under it picks that window', () => {
+  const v = trappedNear(900);
+  for (const at of [{ x: 425, y: 535 }, { x: 530, y: 610 }, { x: 635, y: 685 }]) {
+    assert.equal(windowAt(v, 'a', [at])?.id, 1);
+  }
+  assert.equal(windowAt(v, 'a', [{ x: 400, y: 610 }]), null);
+  assert.equal(windowAt(v, 'a', [{ x: 400, y: 610 }], 40)?.id, 1, 'just beside it, for a blunt finger');
+  assert.equal(windowAt(v, 'a', [{ x: 0, y: 0 }, { x: 530, y: 610 }])?.id, 1, 'the finger or the point above it');
+});
+
+test('a window is left alone when it holds no rival, has not landed, or this player is stuck or out', () => {
+  const at = [{ x: 530, y: 610 }];
+  const pick = (change) => windowAt(trappedNear(900, change), 'a', at);
+  assert.equal(pick((s) => { s.popups[0].trapped = []; }), null);
+  assert.equal(pick((s) => { s.popups[0].landed = false; }), null);
+  assert.equal(pick((s) => { player(s, 'a').alive = false; }), null);
+  assert.equal(windowAt(trappedNear(500, (s) => { Object.assign(s.popups[0], { owner: 'c', trapped: ['a', 'b'] }); }), 'a', at), null);
+});
+
+test('on a touch screen the advice is to tap the window', () => {
+  assert.equal(tapWords('Bo is trapped. Run to the red X and click it!'), 'Bo is trapped. Tap the window!');
 });
 
 test('the attack button aims at the nearest free rival in range', () => {

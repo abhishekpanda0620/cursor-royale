@@ -18,7 +18,7 @@ A section of the page is deleted every 30 seconds, after a 5 second warning. The
 |---|---|---|
 | Move | Move the mouse | Put a finger on the page, the arrow runs to it |
 | Attack | Click | Tap a rival, or use the big button, which aims for you |
-| Close the red X | Click it | Just reach it |
+| Close the red X | Click it | Tap anywhere on the window |
 
 ### Weapons
 
@@ -47,7 +47,7 @@ Each match is on another website with its own twist:
 - Create a room and share its 6 character code or its link to play with 2 to 8 people. Bots fill a room up to 6 players.
 - Rooms play best of 5 rounds. The host starts each round and picks the bot level.
 - The top bar shows which weapon drops next, but not where or when.
-- Deleted players become ghosts. They push weapons around and vote on what is deleted next.
+- Deleted players become ghosts. They erase weapons by touch (one every 10 seconds between them) and vote on what is deleted next.
 - Wins, streaks and titles are kept in your browser. There are no accounts.
 
 ## Run it yourself

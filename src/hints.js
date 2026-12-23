@@ -56,11 +56,11 @@ export function hint(view, meId, nameOf) {
     const { place } = standings(view.players, view.time).find((p) => p.id === meId);
     const choices = voteChoices(view);
     const left = orderOf(view).length - view.removed;
-    let next = ', and vote between warnings.';
-    if (choices.length > 1) next = ', and click a section to vote it off.';
-    else if (choices.length) next = `. Only the ${NAMES[choices[0]]} can go next.`;
-    else if (left < 3) next = '.'; // nothing left to vote on
-    return say('info', `${howOut(me, nameOf)} You came ${ORDINAL[place]}. Now a ghost: push weapons${next}`);
+    let next = ' Vote between warnings.';
+    if (choices.length > 1) next = ' Click a section to vote it off.';
+    else if (choices.length) next = ` Only the ${NAMES[choices[0]]} can go next.`;
+    else if (left < 3) next = ''; // nothing left to vote on
+    return say('info', `${howOut(me, nameOf)} You came ${ORDINAL[place]}. Ghosts erase a weapon by touch${view.eraseMs > 0 ? ` in ${Math.ceil(view.eraseMs / 1000)}` : ''}.${next}`);
   }
 
   // Dangers first.

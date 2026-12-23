@@ -8,6 +8,7 @@ export const TOUCH = {
   holdMs: 140, // resting this long without moving also steers
   lift: 30, // screen px the arrow stays above the fingertip, so it can be seen
   snap: 32, // screen px, how near a tap must be to count as a hit
+  edge: 12, // screen px, how far beside a window a tap still counts as on it
   magnet: 22, // screen px, how near a finger must be to steer onto a weapon or an X
 };
 const SNAP = 85; // world px, the least a tap may be off and still hit
@@ -17,11 +18,25 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const nearest = (points, to) => points.sort((a, b) => dist(a, to) - dist(b, to))[0];
 const byId = (view, id) => view.players.find((p) => p.id === id);
 
-/** The X of every window that would delete somebody else. */
-function openXs(view, meId) {
-  return view.popups
-    .filter((w) => w.landed && view.players.some((p) => p.id !== meId && p.alive && p.trapped && contains(w, p.x, p.y)))
-    .map(closeButton);
+/** Every window that would delete somebody else if it closed. */
+const prizes = (view, meId) => view.popups
+  .filter((w) => w.landed && view.players.some((p) => p.id !== meId && p.alive && p.trapped && contains(w, p.x, p.y)));
+
+const openXs = (view, meId) => prizes(view, meId).map(closeButton);
+
+/**
+ * The window worth closing that one of these points is on, or within `margin` of, or null.
+ * An X is too small for a finger, so all of the window counts.
+ */
+export function windowAt(view, meId, points, margin = 0) {
+  const me = byId(view, meId);
+  if (!me?.alive || me.trapped) return null;
+  const near = prizes(view, meId).filter((w) => {
+    const wide = { x: w.x - margin, y: w.y - margin, w: w.w + 2 * margin, h: w.h + 2 * margin };
+    return points.some((p) => contains(wide, p.x, p.y));
+  });
+  const middle = (w) => ({ x: w.x + w.w / 2, y: w.y + w.h / 2 });
+  return near.sort((a, b) => dist(middle(a), points[0]) - dist(middle(b), points[0]))[0] ?? null;
 }
 
 /** Fingers are blunt: moves a tap onto the X or the rival it was meant for. */
@@ -73,6 +88,6 @@ export function liftFor(y, bottom) {
 }
 
 export const tapWords = (words) => words
-  .replace('Run to the red X and click it!', 'Run to the red X!')
+  .replace('Run to the red X and click it!', 'Tap the window!')
   .replace(/\bClick(s?)\b/g, 'Tap$1')
   .replace(/\bclick(s?)\b/g, 'tap$1');
