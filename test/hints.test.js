@@ -103,3 +103,15 @@ test('each new weapon has its own advice, and the opening seconds explain the tw
   assert.match(see((s) => { player(s, 'a').weapon = 'spinner'; place(s, 'b', 400, 600); }).text, /slow/i);
   assert.match(see((s) => { s.twist = 'sofas'; s.time = 1000; }).text, /sofa/i);
 });
+
+test('a ghost is only asked to vote when there is something to choose', () => {
+  const ghost = (removed) => see((s) => {
+    Object.assign(player(s, 'a'), { alive: false, outCause: 'removed' });
+    s.removed = removed;
+    s.time = removed * 30000 + 1000;
+  }).text;
+  assert.match(ghost(1), /vote it off/);
+  assert.match(ghost(2), /only the article can go next/i); // the main photo joins it to the header
+  assert.doesNotMatch(ghost(2), /vote/);
+  assert.doesNotMatch(ghost(4), /vote/);
+});

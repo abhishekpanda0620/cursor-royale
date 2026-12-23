@@ -12,7 +12,7 @@ A last-player-standing browser game where every player is a mouse cursor on a we
 2. **Trap a rival.** Click on them to drop a pop-up. It holds rivals for 2 seconds, never you.
 3. **Click the red X.** Run up to it before time runs out. Everyone inside is deleted.
 
-A section of the page is deleted every 30 seconds, after a 5 second warning. The search bar goes last. A match lasts 3 minutes 20 seconds at most.
+A section of the page is deleted every 30 seconds, after a 5 second warning. The order, and the last safe spot, are different every match. A match lasts 3 minutes 20 seconds at most.
 
 | | Mouse | Touch |
 |---|---|---|
@@ -77,6 +77,7 @@ The rules are one pure module, shared by the browser and the server. Offline mat
 | `src/client.js` | Drawing, input and networking |
 | `src/touch.js` | What drags and taps mean on a touch screen |
 | `src/sites.js` | The five websites and their twists |
+| `src/lead.js` | Draws your own arrow ahead of the server, so a slow connection does not hold up the mouse |
 | `src/gazette.js`, `recipes.js`, `bargains.js`, `orbit.js`, `pawfile.js` | The five websites, each painted in its own look |
 | `src/paint.js` | Shared canvas helpers |
 | `src/hints.js` | The advice line above the page |

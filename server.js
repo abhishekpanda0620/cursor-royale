@@ -18,6 +18,7 @@ const FILES = new Map([
   ['/src/bots.js', ['src/bots.js', JS]],
   ['/src/paint.js', ['src/paint.js', JS]],
   ['/src/gazette.js', ['src/gazette.js', JS]],
+  ['/src/lead.js', ['src/lead.js', JS]],
   ['/src/recipes.js', ['src/recipes.js', JS]],
   ['/src/bargains.js', ['src/bargains.js', JS]],
   ['/src/orbit.js', ['src/orbit.js', JS]],
@@ -98,7 +99,7 @@ class Room {
     this.tickMs = tickMs;
     this.onDelete = onDelete;
     this.code = secret(12);
-    this.members = new Map(); // id -> { id, name, colour, token, socket, input, click, awayTimer }
+    this.members = new Map(); // id -> { id, name, colour, token, socket, input, heard, click, awayTimer }
     this.host = null;
     this.nextId = 1;
     this.game = null;
@@ -145,6 +146,7 @@ class Room {
       token: secret(24),
       socket: null,
       input: null,
+      heard: null, // number of the mouse report in use
       click: null,
       awayTimer: null,
     };
@@ -219,9 +221,9 @@ class Room {
     const seed = randomBytes(4).readUInt32LE();
     this.look += 1;
     const { twist } = SITES[this.look % SITES.length];
-    this.game = createGame(seed, this.people.map((p) => p.id), { twist: twist.id, extras: true });
+    this.game = createGame(seed, this.people.map((p) => p.id), { twist: twist.id, extras: true, shuffle: true });
     this.bots = createBots(this.people.filter((p) => p.bot).map((p) => p.id), seed, this.level);
-    for (const m of this.members.values()) Object.assign(m, { input: null, click: null });
+    for (const m of this.members.values()) Object.assign(m, { input: null, heard: null, click: null });
     if (this.series.champions) this.series = newSeries();
     this.series.round += 1;
     this.playing = true;
@@ -258,7 +260,8 @@ class Room {
       m.click = null;
     }
     step(this.game, inputs, CONFIG.stepMs);
-    const text = JSON.stringify({ t: 'state', s: snapshot(this.game) });
+    const heard = Object.fromEntries([...this.members.values()].map((m) => [m.id, m.heard]));
+    const text = JSON.stringify({ t: 'state', s: snapshot(this.game), heard });
     for (const { socket } of this.members.values()) {
       if (this.game.over || (socket?.bufferedAmount ?? 0) < MAX_BACKLOG) send(socket, text);
     }
@@ -344,7 +347,10 @@ export function createGameServer(options = {}) {
     }],
   ]);
   const inside = new Map([ // allowed once in a room
-    ['in', ({ member }, msg) => { member.input = readPoint(msg); }],
+    ['in', ({ member }, msg) => {
+      member.input = readPoint(msg);
+      member.heard = Number.isSafeInteger(msg.n) ? msg.n : null;
+    }],
     ['click', ({ member }, msg) => { member.click = readPoint(msg); }],
     ['level', ({ room, member }, msg) => room.setLevel(member, msg.level)],
     ['start', ({ room, member }) => room.start(member)],

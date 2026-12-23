@@ -65,7 +65,7 @@ test('the server moves players, at the speed cap, 20 times a second', async (t) 
   const path = states.map((s) => s.players.find((p) => p.id === a.me.you));
   assert.ok(Math.hypot(path.at(-1).x - path[0].x, path.at(-1).y - path[0].y) > 60, 'did not move');
   for (let i = 1; i < path.length; i++) {
-    assert.ok(Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) <= 30.2);
+    assert.ok(Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) <= 45.2);
   }
 });
 
@@ -184,4 +184,19 @@ test('someone knocked out online can still haunt and vote', async (t) => {
   b.send({ t: 'click', x: 1300, y: 500 });
   const seen = await a.next((m) => m.t === 'state' && m.s.votes.sidebar === 1);
   assert.equal(seen.s.players.find((p) => p.id === b.me.you).ghost, true);
+});
+
+test('every update says which mouse report it used, so the screen knows what is still on its way', async (t) => {
+  const { port } = await start(t);
+  const a = await host(port);
+  const b = await join(port, a.me.room);
+  a.send({ t: 'start' });
+  await a.wait(is('state'));
+  a.send({ t: 'in', x: 500, y: 500, n: 7 });
+  const m = await a.next((x) => x.t === 'state' && x.heard[a.me.you] === 7);
+  assert.equal(m.heard[b.me.you], null);
+  a.send({ t: 'in', x: 500, y: 500, n: 'x'.repeat(50) }); // nonsense is not passed on to others
+  await a.next(is('state'));
+  const later = await a.next(is('state'));
+  assert.equal(later.heard[a.me.you], null);
 });

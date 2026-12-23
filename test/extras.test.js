@@ -7,6 +7,8 @@ import { botInputs, createBots } from '../src/bots.js';
 import { SITES } from '../src/sites.js';
 import { click, jumpTo, place, player, run } from './helpers.js';
 
+const STEP = (CONFIG.maxSpeed * CONFIG.stepMs) / 1000; // px an arrow covers in one step
+
 function game(options, ids = ['a', 'b', 'c']) {
   const s = createGame(1, ids, options);
   s.pickupTimer = Infinity;
@@ -28,11 +30,11 @@ test('leaving an outline just before it lands is a close call and gives a short 
   assert.deepEqual(events.filter((e) => e.type === 'closeCall').map((e) => [e.id, e.how]), [['a', 'window']]);
   const x = player(s, 'a').x;
   step(s, { a: { x: 1500, y: 600 } }, 50);
-  assert.ok(Math.abs(player(s, 'a').x - x - 30 * CONFIG.closeCall.boost) < 1e-6);
+  assert.ok(Math.abs(player(s, 'a').x - x - STEP * CONFIG.closeCall.boost) < 1e-6);
   run(s, CONFIG.closeCall.boostMs);
   const later = player(s, 'a').x;
   step(s, { a: { x: 1500, y: 600 } }, 50);
-  assert.ok(Math.abs(player(s, 'a').x - later) <= 30 + 1e-6);
+  assert.ok(Math.abs(player(s, 'a').x - later) <= STEP + 1e-6);
 });
 
 test('an outline left early, or never entered, is no close call, and neither is your own', () => {
@@ -132,10 +134,10 @@ test('a loading spinner slows rivals in range for a while, and nobody else', () 
     step(s, { a: { x: 1500, y: 600 }, b: { x: 1500, y: 600 }, c: { x: 1500, y: 150 } }, 50);
     return s.players.map((p, i) => Math.round((p.x - was[i]) * 10) / 10);
   };
-  assert.deepEqual(move(), [30, 30 * CONFIG.spinner.slow, 30]);
+  assert.deepEqual(move(), [STEP, STEP * CONFIG.spinner.slow, STEP]);
   for (const id of ['a', 'b', 'c']) player(s, id).x = 200;
   run(s, CONFIG.spinner.slowMs);
-  assert.deepEqual(move(), [30, 30, 30]);
+  assert.deepEqual(move(), [STEP, STEP, STEP]);
 });
 
 // ------------------------------------------------------------------ ghosts
@@ -222,7 +224,7 @@ test('syrup slows whoever stands in it', () => {
   const { x, y } = CONFIG.syrup.puddles[0];
   place(s, 'a', x - 60, y);
   step(s, { a: { x: x + 500, y } }, 50);
-  assert.ok(Math.abs(player(s, 'a').x - (x - 60 + 30 * CONFIG.syrup.slow)) < 1e-6);
+  assert.ok(Math.abs(player(s, 'a').x - (x - 60 + STEP * CONFIG.syrup.slow)) < 1e-6);
 });
 
 test('sofas carry players along, but never off the page', () => {
@@ -243,7 +245,7 @@ test('low gravity lets arrows drift on, never above the speed cap', () => {
   let x = player(s, 'a').x;
   for (let i = 0; i < 20; i++) {
     step(s, { a: { x: 1500, y: 600 } }, 50);
-    assert.ok(player(s, 'a').x - x <= 30 + 1e-6);
+    assert.ok(player(s, 'a').x - x <= STEP + 1e-6);
     x = player(s, 'a').x;
   }
   step(s, { a: { x: 0, y: 600 } }, 50);

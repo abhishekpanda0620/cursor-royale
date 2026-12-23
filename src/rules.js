@@ -4,7 +4,7 @@
 export const CONFIG = {
   stepMs: 50,
   world: { w: 1600, h: 1000 },
-  maxSpeed: 600, // px per second
+  maxSpeed: 900, // px per second
 
   sections: {
     header: { x: 0, y: 0, w: 1600, h: 120 },
@@ -14,6 +14,12 @@ export const CONFIG = {
     footer: { x: 0, y: 880, w: 1600, h: 120 },
   },
   searchBar: { x: 500, y: 20, w: 600, h: 80 },
+  lastSpots: { // what survives of the section that goes last; in the header it is the search bar
+    hero: { x: 250, y: 260, w: 600, h: 80 },
+    article: { x: 250, y: 625, w: 600, h: 80 },
+    sidebar: { x: 1130, y: 450, w: 440, h: 100 },
+    footer: { x: 500, y: 900, w: 600, h: 80 },
+  },
   removalOrder: ['footer', 'sidebar', 'article', 'hero', 'header'],
   removalIntervalMs: 30000,
   flashMs: 5000,
@@ -64,7 +70,7 @@ export const CONFIG = {
   news: { everyMs: 15000, count: 3 },
 
   bot: {
-    speed: 0.75, // share of maxSpeed that bots use
+    speed: 0.5, // share of maxSpeed that bots use
     reactionMs: [250, 500], // how old the picture is that a bot acts on
     thinkMs: [120, 340], // time between decisions
     aimError: 125, // px, furthest a pop-up lands from where the bot meant
@@ -79,12 +85,12 @@ export const CONFIG = {
   // What each level changes in the numbers above, which are the normal level.
   botLevels: {
     easy: {
-      speed: 0.6, reactionMs: [400, 500], thinkMs: [250, 550], aimError: 160,
+      speed: 0.4, reactionMs: [400, 500], thinkMs: [250, 550], aimError: 160,
       closeAimError: 55, clickGapMs: 900, dodgeChance: 0.1, closeRange: 230,
     },
     normal: {},
     hard: {
-      speed: 0.9, reactionMs: [250, 350], thinkMs: [80, 200], aimError: 80,
+      speed: 0.6, reactionMs: [250, 350], thinkMs: [80, 200], aimError: 80,
       closeAimError: 24, clickGapMs: 350, dodgeChance: 0.6, closeRange: 420,
     },
   },
@@ -115,9 +121,10 @@ const project = (r, x, y) => ({ x: clamp(x, r.x, r.x + r.w), y: clamp(y, r.y, r.
 
 /**
  * twist is the id of a website's special rule. extras adds the ad blocker and
- * the loading spinner to the weapons that appear.
+ * the loading spinner to the weapons that appear. shuffle picks a random order
+ * for the sections to go in, and so a random last safe spot.
  */
-export function createGame(seed, playerIds, { twist = null, extras = false } = {}) {
+export function createGame(seed, playerIds, { twist = null, extras = false, shuffle = false } = {}) {
   const state = {
     twist,
     extras,
@@ -128,7 +135,7 @@ export function createGame(seed, playerIds, { twist = null, extras = false } = {
     pawTimer: 0,
     rng: seed >>> 0,
     time: 0,
-    removed: 0, // how many entries of CONFIG.removalOrder are gone
+    removed: 0, // how many entries of order are gone
     players: [],
     pickups: [], // { id, type, x, y }
     pickupTimer: CONFIG.firstPickupMs,
@@ -165,23 +172,31 @@ export function createGame(seed, playerIds, { twist = null, extras = false } = {
       outCause: null,
     };
   });
+  if (shuffle) state.order = shuffledOrder(state);
   return state;
 }
 
 /** Sections in the order they go. */
 export const orderOf = (state) => state.order ?? CONFIG.removalOrder;
 
+/** The part of the last section that outlives it. */
+export function lastSpot(state) {
+  const id = orderOf(state).at(-1);
+  return id === 'header' ? CONFIG.searchBar : CONFIG.lastSpots[id];
+}
+
 /** The parts of the page that still exist, as { id, x, y, w, h }. */
 export function pageRects(state) {
-  const { sections, searchBar, barShrinkStartMs, barShrinkMs } = CONFIG;
+  const { sections, barShrinkStartMs, barShrinkMs } = CONFIG;
   const order = orderOf(state);
   if (state.removed < order.length) {
     return order.slice(state.removed).map((id) => ({ id, ...sections[id] }));
   }
   const left = 1 - clamp((state.time - barShrinkStartMs) / barShrinkMs, 0, 1);
   if (left === 0) return [];
-  const w = searchBar.w * left;
-  return [{ id: 'searchBar', ...searchBar, x: searchBar.x + (searchBar.w - w) / 2, w }];
+  const spot = lastSpot(state);
+  const w = spot.w * left;
+  return [{ id: 'searchBar', ...spot, x: spot.x + (spot.w - w) / 2, w }];
 }
 
 /** The section about to be removed, during its warning, or null. */
@@ -214,14 +229,28 @@ function inOnePiece(ids) {
   return reached.length === ids.length;
 }
 
-/** Sections that may go next. Never the header, and never one that splits the page. */
-function removable(rest) {
-  return rest.filter((id) => id !== 'header' && inOnePiece(rest.filter((x) => x !== id)));
+/** Sections that may go next. Never the one with the last safe spot, and never one that splits the page. */
+function removable(rest, last) {
+  return rest.filter((id) => id !== last && inOnePiece(rest.filter((x) => x !== id)));
 }
 
 /** What ghosts can vote for right now. */
 export function voteChoices(state) {
-  return flashingSection(state) ? [] : removable(orderOf(state).slice(state.removed));
+  const order = orderOf(state);
+  return flashingSection(state) ? [] : removable(order.slice(state.removed), order.at(-1));
+}
+
+function shuffledOrder(state) {
+  let rest = Object.keys(CONFIG.sections);
+  const pick = (from) => from[Math.floor(random(state) * from.length)];
+  const last = pick(rest);
+  const order = [];
+  while (rest.length > 1) {
+    const next = pick(removable(rest, last));
+    order.push(next);
+    rest = rest.filter((id) => id !== next);
+  }
+  return [...order, last];
 }
 
 /** The order with id moved up to be next, and the rest kept free of splits. */
@@ -229,7 +258,7 @@ export function reorder(order, removed, id) {
   const next = [...order.slice(0, removed), id];
   let rest = order.slice(removed).filter((x) => x !== id);
   while (rest.length) {
-    const pick = removable(rest)[0] ?? rest[0];
+    const pick = removable(rest, order.at(-1))[0] ?? rest[0];
     next.push(pick);
     rest = rest.filter((x) => x !== pick);
   }
@@ -317,7 +346,7 @@ function walk(state, p, input, dtMs) {
     return;
   }
   // Off the page: slide along the edge of a section the player stands on. If
-  // the search bar just narrowed past them, its edge carries them inward.
+  // the last spot just narrowed past them, its edge carries them inward.
   const under = rects.filter((r) => contains(r, p.x, p.y));
   let best = null;
   for (const r of under.length ? under : rects) {
@@ -332,15 +361,19 @@ function walk(state, p, input, dtMs) {
   if (p.y !== goal.y) p.vy = ((p.y - was.y) * 1000) / dtMs;
 }
 
-/** Players who are out fly anywhere, push pickups about and vote. */
-function haunt(state, p, input, dtMs) {
-  p.ghost = Number.isFinite(input?.x) && Number.isFinite(input?.y);
-  if (!p.ghost) return;
+function fly(p, input, dtMs) {
   const reach = (CONFIG.maxSpeed * dtMs) / 1000;
   const dist = Math.hypot(input.x - p.x, input.y - p.y);
   const k = dist > reach ? reach / dist : 1;
   p.x = clamp(p.x + (input.x - p.x) * k, 0, CONFIG.world.w);
   p.y = clamp(p.y + (input.y - p.y) * k, 0, CONFIG.world.h);
+}
+
+/** Players who are out fly anywhere, push pickups about and vote. */
+function haunt(state, p, input, dtMs) {
+  p.ghost = Number.isFinite(input?.x) && Number.isFinite(input?.y);
+  if (!p.ghost) return;
+  fly(p, input, dtMs);
   for (const item of state.pickups) {
     const gap = Math.hypot(item.x - p.x, item.y - p.y);
     if (gap > CONFIG.ghost.radius) continue;
@@ -366,7 +399,7 @@ function closeCall(state, p, how) {
 function noteDoomed(state) {
   const id = flashingSection(state);
   if (!id) return;
-  const safe = id === 'header' ? [CONFIG.searchBar] : pageRects(state).filter((r) => r.id !== id);
+  const safe = id === orderOf(state).at(-1) ? [lastSpot(state)] : pageRects(state).filter((r) => r.id !== id);
   for (const p of state.players) {
     if (p.alive && !safe.some((r) => contains(r, p.x, p.y))) p.doomedAt = state.time;
   }
@@ -688,9 +721,16 @@ export function step(state, inputs, dtMs) {
 /** Where a snapshot's player will be ms from now, so a screen can draw without delay. */
 export function predict(view, id, input, ms) {
   const p = { ...view.players.find((q) => q.id === id) };
-  if (p.push) scroll(p, ms);
-  else if (p.alive && !p.trapped && ms > 0) walk({ ...view, time: view.time + ms }, p, input, ms);
+  travel({ ...view, time: view.time + ms }, p, input, ms);
   return { x: p.x, y: p.y };
+}
+
+/** Moves one player of a snapshot as a step would, changing p. view.time is the end of the move. */
+export function travel(view, p, input, ms) {
+  if (ms <= 0) return;
+  if (!p.alive) fly(p, input, ms);
+  else if (p.push) scroll(p, ms);
+  else if (!p.trapped) walk(view, p, input, ms);
 }
 
 /** Everything a screen needs to draw this moment. Safe to send to clients. */

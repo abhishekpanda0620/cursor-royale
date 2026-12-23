@@ -1,13 +1,14 @@
 import {
-  CONFIG, clamp, closeButton, createGame, flashingSection, orderOf, pageRects, predict, random, snapshot,
+  CONFIG, clamp, closeButton, createGame, flashingSection, lastSpot, orderOf, pageRects, random, snapshot,
   sofas, step, voteChoices,
 } from './rules.js';
 import {
-  BODY, HEAD, INK, MARIGOLD, SURFACE, box, para, text,
+  BODY, HEAD, INK, MARIGOLD, SURFACE, box, fitted, outline, para, text,
 } from './paint.js';
 import { SITES, paintSite } from './sites.js';
 import { BOT_NAMES, botInputs, createBots } from './bots.js';
 import { bestTarget, hint } from './hints.js';
+import { createClock, createLead } from './lead.js';
 import { isMuted, setMuted, sound } from './sound.js';
 import { TOUCH, aim, liftFor, magnet, snapTap, tapWords, xInReach } from './touch.js';
 import { ORDINAL, readStats, record, standings, titleFor } from './stats.js';
@@ -45,7 +46,7 @@ function offlineSession(name = null) {
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   const ids = Array.from({ length: CONFIG.match.fillTo }, (_, i) => `p${i}`);
   const look = otherSite();
-  const state = createGame(seed, ids, { twist: SITES[look].twist.id, extras: true });
+  const state = createGame(seed, ids, { twist: SITES[look].twist.id, extras: true, shuffle: true });
   const bots = createBots(human ? ids.slice(1) : ids, seed, human ? savedLevel() : 'normal');
   const people = {};
   ids.forEach((id, i) => {
@@ -56,6 +57,8 @@ function offlineSession(name = null) {
   let click = null;
   const s = {
     look,
+    lead: createLead(),
+    start: 0, // this screen's time of cur
     me: human ? ids[0] : null,
     people,
     prev: snapshot(state),
@@ -74,11 +77,14 @@ function offlineSession(name = null) {
         step(state, inputs, CONFIG.stepMs);
         advance(s, snapshot(state), now);
       }
+      s.start = now - owed;
       return owed / CONFIG.stepMs;
     },
   };
   return s;
 }
+
+let reports = 0; // mouse reports sent, over all matches
 
 /** A match run by the server. This only draws it and reports the mouse. */
 function onlineSession(match) {
@@ -86,8 +92,23 @@ function onlineSession(match) {
   for (const p of match.people) people[p.id] = { name: p.name, colour: COLOURS[p.colour] };
   let sentAt = 0;
   let sent = '';
+  const clock = createClock();
+  const report = (now) => {
+    if (!mouse.moved && !touched) return;
+    const { x, y } = target(s);
+    const at = `${Math.round(x)} ${Math.round(y)}`;
+    if (at === sent) return;
+    reports += 1;
+    sendOnline({ t: 'in', x: Math.round(x), y: Math.round(y), n: reports });
+    clock.sent(reports, now);
+    sent = at;
+    sentAt = now;
+  };
   const s = {
     online: true,
+    lead: createLead(),
+    clock,
+    start: -Infinity,
     look: match.look,
     me: online.me,
     people,
@@ -95,15 +116,13 @@ function onlineSession(match) {
     cur: match.s,
     at: performance.now(), // when cur arrived
     recorded: !match.s.players.find((p) => p.id === online.me)?.alive, // back after going out
-    click(at) { sendOnline({ t: 'click', ...at }); },
+    click(at) {
+      report(performance.now()); // the server judges the click from where the arrow is now
+      sendOnline({ t: 'click', ...at });
+    },
     frame(now) {
-      if (now - sentAt >= CONFIG.stepMs && (mouse.moved || touched)) {
-        const { x, y } = target(s);
-        const msg = JSON.stringify({ t: 'in', x: Math.round(x), y: Math.round(y) });
-        if (msg !== sent) sendOnline(msg);
-        sent = msg;
-        sentAt = now;
-      }
+      if (now - sentAt >= CONFIG.stepMs) report(now);
+      s.start = clock.start(s.cur.time);
       return clamp((now - s.at) / CONFIG.stepMs, 0, 1);
     },
   };
@@ -218,12 +237,19 @@ function clearStage() {
   $('feed').replaceChildren();
 }
 
+/** The mouse is a real cursor and not a drawing, so nothing the game does can hold it up. */
+function showPointer(colour) {
+  const ring = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="6.5" fill="white" stroke="#141a23" stroke-width="7"/><circle cx="12" cy="12" r="6.5" fill="white" stroke="${colour}" stroke-width="4"/></svg>`;
+  canvas.style.cursor = `url("data:image/svg+xml,${encodeURIComponent(ring)}") 12 12, crosshair`;
+}
+
 function play(next) {
   session = next;
   finger = null;
   goal = null;
   demo = null;
   setSite(next.look);
+  showPointer(next.people[next.me].colour);
   clearStage();
   if (next.cur.time < 1000) {
     callOut(SITES[site].twist.name, MARIGOLD, performance.now(), 1800);
@@ -343,11 +369,16 @@ function fire(at) {
   session.click({ x: at.x, y: at.y });
   addEffect(session, { type: 'tap', id: session.me, x: at.x, y: at.y }, performance.now());
 }
+/** The latest update with this player's arrow where it is drawn, which is where the server will soon have it. */
+function asDrawn(s) {
+  return { ...s.cur, players: s.cur.players.map((p) => (p.id === s.me && p.alive && !s.cur.over ? { ...p, ...here } : p)) };
+}
+
 /** On a touch screen, reaching the X is enough: it closes without a tap. */
 let closedAt = 0;
 function closeNearX(s, now) {
   if (!touched || s.cur.over || now - closedAt < 200) return;
-  const x = xInReach(s.cur, s.me);
+  const x = xInReach(asDrawn(s), s.me);
   if (!x) return;
   closedAt = now;
   fire(x);
@@ -357,7 +388,7 @@ function closeNearX(s, now) {
 function updateFire(s) {
   if (!roomToFire) return;
   const me = s.cur.players.find((p) => p.id === s.me);
-  const { weapon, ids, at } = aim(s.cur, s.me);
+  const { weapon, ids, at } = aim(asDrawn(s), s.me);
   const push = weapon === 'scrollbar';
   $('fire').hidden = !me.alive || s.cur.over;
   document.body.classList.toggle('firing', !$('fire').hidden);
@@ -373,7 +404,7 @@ function updateFire(s) {
 function pressFire(e, dir) {
   e.preventDefault(); // no focus, no zoom, and the steering finger stays in charge
   if (!session) return;
-  const { weapon, at } = aim(session.cur, session.me);
+  const { weapon, at } = aim(asDrawn(session), session.me);
   if (weapon === 'scrollbar') fire({ x: here.x, y: dir < 0 ? 0 : H });
   else if (at) fire(at);
 }
@@ -433,6 +464,7 @@ function show(id) {
   $('exit').hidden = true;
   $('weapon').hidden = !session;
   $('left').hidden = !session;
+  $('lag').hidden = true;
   if (session) return;
   showHint(IDLE_HINT[id] ?? '');
   showAddress();
@@ -591,6 +623,7 @@ const RECEIVE = {
   state(msg) {
     if (!session?.online) return;
     session.at = performance.now();
+    session.clock.heard(msg.heard[session.me], msg.s.time, session.at);
     advance(session, msg.s, session.at);
   },
   error(msg) {
@@ -633,7 +666,7 @@ function updateRoom() {
 const TIPS = {
   deleted: 'Tip: a dashed box means a window lands there in under half a second. Keep moving so you are never under one.',
   pushed: 'Tip: a scrollbar moves you 150 px. Until 2:00 on the clock, stay clear of the top and bottom edges.',
-  removed: 'Tip: when a section flashes red you have 5 seconds. Head for the search bar, it is always last to go.',
+  removed: 'Tip: when a section flashes red you have 5 seconds. The page map shows what goes next, and where the last safe spot is.',
   swatted: 'Tip: the cat shows its paw for almost a second first. Near the top or bottom edge, get well clear.',
 };
 const nameOf = (s, id) => s.people[id]?.name ?? 'Someone';
@@ -753,7 +786,7 @@ function nextRemoval(view) {
     return { path: SECTION_NAMES[id], when: 'deleted in', left, total: removalIntervalMs };
   }
   if (view.time < barShrinkStartMs) {
-    return { path: 'Search bar', when: 'shrinks in', left: barShrinkStartMs - view.time, total: removalIntervalMs };
+    return { path: orderOf(view).at(-1) === 'header' ? 'Search bar' : 'Last safe spot', when: 'shrinks in', left: barShrinkStartMs - view.time, total: removalIntervalMs };
   }
   return { path: '', when: 'page gone in', left: barShrinkStartMs + barShrinkMs - view.time, total: barShrinkMs };
 }
@@ -773,9 +806,11 @@ function showHint(words, tone = '') {
 /** The address bar holds the address of whatever is deleted next. */
 function showAddress(path = '', when = '') {
   setText('host', `${SITES[site].url}/`);
-  setText('path', path.toLowerCase().replace(' ', '-'));
+  setText('path', path.toLowerCase().replaceAll(' ', '-'));
   setText('when', when);
 }
+
+const SLOW_MS = 200; // a round trip that players notice
 
 let heldShown;
 function drawHeld(type) {
@@ -855,29 +890,80 @@ function updatePanels(s) {
     kind: i < removed ? 'gone' : i > removed ? '' : flashing ? 'stuck' : 'mine',
   }));
   steps.push({
-    name: 'Search bar',
+    name: 'Last safe spot',
     left: time < barShrinkStartMs ? clock(barShrinkStartMs - time) : 'shrinking',
     kind: removed === removalOrder.length ? 'stuck' : '',
   });
-  refresh('page', JSON.stringify(steps), () => {
+  const size = mapSize();
+  refresh('page', JSON.stringify([steps, size, site, scale]), () => {
     $('sectionList').replaceChildren(...steps.map((x) => lineItem(x.kind, x.name, x.kind === 'gone' ? 'deleted' : x.left)));
-    drawMap(removalOrder, removed, flashing);
+    drawMap(s.cur, steps, flashing, size);
   });
 }
 
-/** A thumbnail of the page: solid, about to go, gone. */
-function drawMap(order, removed, flashing) {
-  const g = $('map').getContext('2d');
-  const k = $('map').width / W;
-  g.setTransform(k, 0, 0, k, 0, 0);
-  g.clearRect(0, 0, W, H);
+/** How large the page map can be in its panel, in CSS px. */
+function mapSize() {
+  const panel = $('sidePage');
+  const w = $('map').clientWidth;
+  const room = panel.clientHeight - $('map').offsetTop - 10;
+  return { w, h: Math.max(80, Math.min(w * 1.05, room)) };
+}
+
+// Where each section is on the map, as shares of it. Thin sections are drawn thicker, to hold their labels.
+const MAP = {
+  header: [0, 0, 1, 0.17], hero: [0, 0.17, 0.66, 0.29], article: [0, 0.46, 0.66, 0.37], sidebar: [0.66, 0.17, 0.34, 0.66], footer: [0, 0.83, 1, 0.17],
+};
+
+/** The page itself, small: every part carries the time it goes, and the parts that went are missing. */
+function drawMap(view, steps, flashing, { w, h }) {
+  const canvasEl = $('map');
+  const dense = devicePixelRatio || 1;
+  canvasEl.width = Math.round(w * dense);
+  canvasEl.height = Math.round(h * dense);
+  canvasEl.style.height = `${h}px`;
+  const g = canvasEl.getContext('2d');
+  g.scale(dense, dense);
+  const order = orderOf(view);
+  const last = order.at(-1);
+  const size = clamp(w / 19, 10, 14);
+  const spotTime = steps.at(-1).left;
   order.forEach((id, i) => {
-    const r = CONFIG.sections[id];
-    const fill = id === flashing ? ALARM : i === removed ? MARIGOLD : '#cfd8e3';
-    box(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, i < removed ? '#232d3c' : fill, 22);
+    const [x, y, wide, high] = MAP[id].map((n, k) => n * (k % 2 ? h : w));
+    const r = { x: x + 2, y: y + 2, w: wide - 4, h: high - 4 };
+    const final = id === last && view.removed >= order.length;
+    if (i < view.removed && !final) {
+      g.setLineDash([4, 5]);
+      outline(g, r.x + 1, r.y + 1, r.w - 2, r.h - 2, '#33415a', 1.5);
+      g.setLineDash([]);
+      return;
+    }
+    // Fill the shape with the middle of the real section, without stretching it.
+    const from = CONFIG.sections[id];
+    const k = Math.min(from.w / r.w, from.h / r.h);
+    const cut = { w: r.w * k, h: r.h * k };
+    g.drawImage(page, (from.x + (from.w - cut.w) / 2) * scale, (from.y + (from.h - cut.h) / 2) * scale, cut.w * scale, cut.h * scale, r.x, r.y, r.w, r.h);
+    const next = i === view.removed || final;
+    const accent = id === flashing || final ? ALARM : MARIGOLD;
+    box(g, r.x, r.y, r.w, r.h, next ? 'rgb(16 21 29 / 0.15)' : 'rgb(16 21 29 / 0.68)');
+    if (next) outline(g, r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3, accent, 3);
+    if (id === last && !final) { // the piece that outlives it
+      const spot = lastSpot(view);
+      const at = (n, a, b, c, d) => c + ((n - a) / b) * d;
+      g.setLineDash([5, 4]);
+      outline(g, at(spot.x, from.x, from.w, r.x, r.w), at(spot.y, from.y, from.h, r.y, r.h), (spot.w / from.w) * r.w, (spot.h / from.h) * r.h, MARIGOLD, 2);
+      g.setLineDash([]);
+    }
+    // Name and time: side by side on a flat section, else one above the other.
+    const flat = high < size * 4;
+    const ink = next && accent === MARIGOLD ? INK : '#ffffff';
+    const time = final ? spotTime : steps[i].left;
+    const bar = flat ? r.h : size * 3.3;
+    if (next && !flat) box(g, r.x, r.y, r.w, bar, accent);
+    if (next && flat) for (const [bx, bw] of [[r.x, w * 0.29], [r.x + r.w - w * 0.2, w * 0.2]]) box(g, bx, r.y, bw, r.h, accent);
+    const mid = r.y + r.h / 2 + size * 0.36;
+    fitted(g, final ? 'Last spot' : steps[i].name, r.x + 7, flat ? mid : r.y + size * 1.3, (flat ? w * 0.29 : r.w) - 12, size, 'bold', BODY, ink);
+    fitted(g, time, flat ? r.x + r.w - 7 : r.x + 7, flat ? mid + size * 0.1 : r.y + size * 2.8, flat ? w * 0.2 - 10 : r.w - 12, size * 1.4, '800', HEAD, ink, flat ? 'right' : 'left');
   });
-  const b = CONFIG.searchBar;
-  box(g, b.x, b.y, b.w, b.h, '#ffffff', 22);
 }
 
 function updateHud(s) {
@@ -890,7 +976,7 @@ function updateHud(s) {
   setText('weaponName', (WEAPONS[me.weapon] ?? 'No weapon') + (me.shield ? ` + ad blocker ${Math.ceil(me.shieldMs / 1000)}s` : ''));
   drawHeld(me.weapon);
   $('weapon').hidden = !me.alive;
-  const now = hint(s.cur, s.me, (id) => nameOf(s, id));
+  const now = hint(asDrawn(s), s.me, (id) => nameOf(s, id));
   s.tone = now.tone;
   showHint(wording(now.text), now.tone);
   showAddress(next.path, next.when);
@@ -898,6 +984,10 @@ function updateHud(s) {
   const alive = s.cur.players.filter((p) => p.alive).length;
   setText('leftText', `${alive} ${alive === 1 ? 'player' : 'players'} left`);
   drawRoster(s, alive);
+  const delay = s.clock?.delay() ?? null;
+  $('lag').hidden = delay === null;
+  if (delay !== null) setText('lag', `Delay ${Math.round(delay / 10) * 10} ms`);
+  $('lag').classList.toggle('slow', delay > SLOW_MS);
   $('loading').style.transform = `scaleX(${clamp(1 - next.left / next.total, 0, 1)})`;
   $('address').classList.toggle('warn', next.left <= CONFIG.flashMs);
   const watching = !me.alive && $('results').hidden;
@@ -1129,12 +1219,29 @@ function drawIdle() {
   drawPiece({ x: 0, y: 0, w: W, h: H });
 }
 
+/** Only one section is left: this is the part of it that will stay a little longer. */
+function drawLastSpot(r) {
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = INK;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = MARIGOLD;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.font = `800 ${20 * big}px ${HEAD}`;
+  const w = ctx.measureText('Last safe spot').width + 24;
+  const h = 32 * big;
+  const y = r.y < 200 ? r.y + r.h : r.y - h;
+  box(ctx, r.x - 6, y, w, h, INK);
+  text(ctx, 'Last safe spot', r.x + 6, y + h * 0.7, ctx.font, MARIGOLD);
+}
+
 /** The warning painted on a section that is about to go. */
-function drawCountdown(r, left) {
+function drawCountdown(r, left, spot) {
   const label = `Deleting in ${Math.max(1, Math.ceil(left / 1000))}`;
-  const x = r.id === 'header' ? 1350 : r.x + r.w / 2; // the search bar covers the header's middle
-  const y = r.y + r.h / 2;
-  const size = r.id === 'header' || r.id === 'footer' ? 46 : 64;
+  const flat = r.id === 'header' || r.id === 'footer';
+  const x = spot && flat ? 1350 : r.x + r.w / 2; // keep clear of the last safe spot
+  const y = spot && !flat ? spot.y - 70 : r.y + r.h / 2;
+  const size = flat ? 46 : 64;
   ctx.font = `800 ${size}px ${HEAD}`;
   const w = ctx.measureText(label).width + 56;
   box(ctx, x - w / 2, y - size * 0.8, w, size * 1.6, ALARM, 10);
@@ -1149,8 +1256,8 @@ function draw(s, t, now) {
   const mine = cur.players.find((p) => p.id === s.me);
   if (mine) {
     const was = prev.players.find((p) => p.id === s.me) ?? mine;
-    here = mine.alive && !cur.over
-      ? predict(cur, s.me, target(s), t * CONFIG.stepMs)
+    here = !cur.over
+      ? s.lead.frame(cur, s.me, target(s), now, s.start)
       : { x: mix(was.x, mine.x, t), y: mix(was.y, mine.y, t) };
   }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -1162,6 +1269,7 @@ function draw(s, t, now) {
 
   const moment = { time, removed: cur.removed, order: cur.order };
   const flashing = flashingSection(moment);
+  const last = cur.order.at(-1);
   const pulse = calm.matches ? 0.5 : 0.5 + 0.2 * Math.sin(time / 90);
   const ground = pageRects(moment);
   if (cur.removed) drawStormEdge(ground, now);
@@ -1176,14 +1284,11 @@ function draw(s, t, now) {
     ctx.globalAlpha = pulse * (r.id === 'searchBar' ? 0.6 : 0.7);
     box(ctx, r.x, r.y, r.w, r.h, ALARM);
     ctx.globalAlpha = 1;
-    if (r.id === 'header') { // the bar inside it is the one safe spot
-      drawPiece(CONFIG.searchBar);
-      ctx.strokeStyle = MARIGOLD;
-      ctx.lineWidth = 5;
-      ctx.strokeRect(500, 20, 600, 80);
-    }
-    if (r.id === flashing) drawCountdown(r, (cur.removed + 1) * CONFIG.removalIntervalMs - time);
+    const spot = r.id === last ? lastSpot(cur) : null;
+    if (spot) drawPiece(spot);
+    if (r.id === flashing) drawCountdown(r, (cur.removed + 1) * CONFIG.removalIntervalMs - time, spot);
   }
+  if (cur.removed === cur.order.length - 1) drawLastSpot(lastSpot(cur));
 
   drawEffects(now, true);
   if (cur.twist === 'sofas') drawSofas(ground, time);
@@ -1213,7 +1318,7 @@ function draw(s, t, now) {
   for (const p of cur.players) {
     if (p.alive || !p.ghost) continue;
     const q = before.get(p.id) ?? p;
-    drawGhost(s, { ...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t) });
+    drawGhost(s, p.id === s.me && !cur.over ? { ...p, ...here } : { ...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t) });
   }
   if (cur.paw) drawPawShadow(cur.paw, t);
   drawEffects(now, false);
@@ -1223,7 +1328,7 @@ function draw(s, t, now) {
   if (me && s.tone === 'danger') drawAlarm(now);
   drawShout(now);
   if (touched) {
-    const target = roomToFire && me && aim(cur, s.me);
+    const target = roomToFire && me && aim(asDrawn(s), s.me);
     if (target && target.weapon === 'popup' && target.at) {
       const p = seen.find((q) => q.id === target.ids[0]);
       if (p) ring(p.x + 12 * big, p.y + 24 * big, 44 * big, ALARM, 6 * big);
@@ -1231,14 +1336,6 @@ function draw(s, t, now) {
     if (finger && goal) ring(goal.x, goal.y, 16 * big, s.people[s.me].colour, 5 * big);
     return;
   }
-  if (phone.matches) return; // no mouse to show
-  ctx.beginPath();
-  ctx.arc(mouse.x, mouse.y, 6, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = s.people[s.me].colour;
-  ctx.stroke();
 }
 
 /** A red glow around the arena while this player is in danger. */
@@ -1466,8 +1563,20 @@ function drawGhost(s, p) {
 /** What a ghost can click to vote for. */
 function drawVotes(view) {
   const choices = voteChoices(view);
-  // The search bar in the header is the last safe spot, so nobody can vote it away.
-  if (choices.length) tag('Header always goes last', 1350, 60, '#5b6778', Math.min(24 * big, 34));
+  // Nobody can vote away the section with the last safe spot.
+  const last = orderOf(view).at(-1);
+  if (choices.length) {
+    const r = CONFIG.sections[last];
+    const flat = last === 'header' || last === 'footer';
+    tag('This goes last', flat ? 1350 : r.x + r.w / 2, r.y + r.h / 2, '#5b6778', Math.min(24 * big, 34));
+  }
+  // Nor anything that would leave players stuck on an island.
+  const stuck = choices.length ? orderOf(view).slice(view.removed).filter((id) => id !== last && !choices.includes(id)) : [];
+  for (const id of stuck) {
+    const r = CONFIG.sections[id];
+    tag('Stays for now: the page would split in two', r.x + r.w / 2, r.y + r.h / 2, '#5b6778', Math.min(24 * big, r.w / 22));
+  }
+  if (choices.length < 2) return; // nothing to choose
   for (const id of choices) {
     const r = CONFIG.sections[id];
     const n = view.votes[id] ?? 0;
@@ -1864,7 +1973,7 @@ const EFFECTS = {
       box(ctx, e.x, e.y, e.w, e.h, '#ffffff');
       ctx.globalAlpha = 1;
     }
-    if (e.section === 'header') drawPiece(CONFIG.searchBar); // it stays
+    if (session?.cur.removed === 5 || demo?.cur.removed === 5) drawPiece(lastSpot((session ?? demo).cur)); // it stays
   },
   slow(e, t) {
     ctx.globalAlpha = 1 - t;

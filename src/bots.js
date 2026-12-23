@@ -2,7 +2,7 @@
 // same { x, y, click } inputs that a human sends.
 
 import {
-  CONFIG, clamp, closeButton, contains, flashingSection, isTrapped, pageRects, random,
+  CONFIG, clamp, closeButton, contains, flashingSection, isTrapped, lastSpot, orderOf, pageRects, random,
 } from './rules.js';
 
 export const BOT_NAMES = ['Clickbert', 'Tabitha', 'Lagatha', 'Cookie', 'Captcha', 'Dot Matrix', 'Buffering', 'Alt Delete'];
@@ -97,7 +97,7 @@ function nearestIn(rects, point, gap = 0) {
 
 function safeGround(view) {
   const flashing = flashingSection(view);
-  if (flashing === 'header') return [CONFIG.searchBar];
+  if (flashing && flashing === orderOf(view).at(-1)) return [lastSpot(view)];
   return pageRects(view).filter((r) => r.id !== flashing);
 }
 

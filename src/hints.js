@@ -1,22 +1,22 @@
 // The one-line advice under the toolbar: the most useful thing to know now.
 
-import { CONFIG, clamp, closeButton, contains, flashingSection, pageRects, touch, voteChoices } from './rules.js';
+import { CONFIG, clamp, closeButton, contains, flashingSection, lastSpot, orderOf, pageRects, touch, voteChoices } from './rules.js';
 import { ORDINAL, standings } from './stats.js';
 import { SITES } from './sites.js';
 
 const NAMES = { footer: 'footer', sidebar: 'sidebar', article: 'article', hero: 'main photo', header: 'header' };
-const AWAY = { footer: 'up', sidebar: 'left', article: 'up', hero: 'up' }; // the usual way out
+const AWAY = { footer: 'up', sidebar: 'left', article: 'up', hero: 'up', header: 'down' }; // the usual way out
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** What to do about a section that is going, from where the player stands. */
 function leave(view, id, me) {
-  if (id === 'header') return 'The header is about to be deleted. Get inside the search bar!';
+  if (id === orderOf(view).at(-1)) return `The ${NAMES[id]} is about to be deleted. Get inside the ${id === 'header' ? 'search bar' : 'yellow frame'}!`;
   const safe = pageRects(view).filter((r) => r.id !== id && touch(r, CONFIG.sections[id]));
   let way = AWAY[id];
-  const usual = safe.some((r) => (way === 'up'
-    ? r.y < me.y && me.x >= r.x && me.x <= r.x + r.w
-    : r.x < me.x && me.y >= r.y && me.y <= r.y + r.h));
+  const usual = safe.some((r) => (way === 'left'
+    ? r.x < me.x && me.y >= r.y && me.y <= r.y + r.h
+    : (way === 'up' ? r.y < me.y : r.y > me.y) && me.x >= r.x && me.x <= r.x + r.w));
   if (!usual && safe.length) {
     const [step] = safe
       .map((r) => ({ x: clamp(me.x, r.x, r.x + r.w) - me.x, y: clamp(me.y, r.y, r.y + r.h) - me.y }))
@@ -54,15 +54,20 @@ export function hint(view, meId, nameOf) {
   }
   if (!me.alive) {
     const { place } = standings(view.players, view.time).find((p) => p.id === meId);
-    const vote = voteChoices(view).length ? 'click a section to vote it off' : 'vote between warnings';
-    return say('info', `${howOut(me, nameOf)} You came ${ORDINAL[place]}. Now a ghost: push weapons, and ${vote}.`);
+    const choices = voteChoices(view);
+    const left = orderOf(view).length - view.removed;
+    let next = ', and vote between warnings.';
+    if (choices.length > 1) next = ', and click a section to vote it off.';
+    else if (choices.length) next = `. Only the ${NAMES[choices[0]]} can go next.`;
+    else if (left < 3) next = '.'; // nothing left to vote on
+    return say('info', `${howOut(me, nameOf)} You came ${ORDINAL[place]}. Now a ghost: push weapons${next}`);
   }
 
   // Dangers first.
   if (me.trapped) return say('danger', 'You are trapped! It lets go after 2 seconds, unless a rival clicks the red X.');
   const flashing = flashingSection(view);
-  const safeInHeader = flashing === 'header' && contains(CONFIG.searchBar, me.x, me.y);
-  if (flashing && contains(CONFIG.sections[flashing], me.x, me.y) && !safeInHeader) {
+  const inLastSpot = flashing === orderOf(view).at(-1) && contains(lastSpot(view), me.x, me.y);
+  if (flashing && contains(CONFIG.sections[flashing], me.x, me.y) && !inLastSpot) {
     return say('danger', leave(view, flashing, me));
   }
   if (view.popups.some((w) => !w.landed && w.owner !== meId && contains(w, me.x, me.y))) {

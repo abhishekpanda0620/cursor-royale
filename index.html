@@ -42,7 +42,9 @@
   }
   .chip { display: flex; align-items: center; gap: 9px; padding: 0 16px; }
   #weapon { border-right: 2px solid var(--ink); font-weight: bold; }
-  #left { border-left: 2px solid var(--ink); }
+  #left, #lag { border-left: 2px solid var(--ink); }
+  #lag { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  #lag.slow { color: #b3202c; font-weight: bold; }
   #address { position: relative; z-index: 0; flex: 1; justify-content: space-between; min-width: 0; font-size: 17px; }
   #next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
   #path { color: var(--ink); }
@@ -124,7 +126,8 @@
   .side li.gone span:first-child { text-decoration: line-through; }
   #sectionList .mine { background: var(--marigold); color: var(--ink); }
   #sectionList .mine span:last-child { color: var(--ink); }
-  #map { display: block; width: 100%; margin-bottom: 14px; }
+  #map { display: block; width: 100%; }
+  #sectionList { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the map, for screen readers */
   .roomy #roster, .roomy #feed { display: none; }
 
   /* Who knocked out whom. */
@@ -402,9 +405,6 @@
     .side h2 { margin-bottom: 6px; font-size: 15px; }
     .side li { padding: 4px 5px; font-size: 13px; }
   }
-  @media (max-height: 800px) and (max-width: 700px), (max-height: 500px) {
-    #sidePage #map { display: none; } /* the list needs the room */
-  }
   @media (max-height: 400px) {
     #hint { font-size: 12.5px; }
     #fire { gap: 5px; padding: 5px; }
@@ -453,6 +453,7 @@
       <div id="loading"></div>
     </div>
     <div class="chip" id="left" hidden><div id="roster" aria-hidden="true"></div><span id="leftText"></span></div>
+    <div class="chip" id="lag" title="How long your mouse takes to reach the server and come back" hidden></div>
     <button id="quit" hidden>Play again</button>
     <button id="exit" hidden>Back to start</button>
     <button id="full" aria-label="Full screen" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg></button>
@@ -542,7 +543,8 @@
             <h2>Ghosts and rooms</h2>
             <ul class="twists">
             <li><h3>Deleted? You are a ghost</h3><p>Fly anywhere and push weapons towards or away from the others.</p></li>
-            <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. The header is never on the ballot: it holds the search bar, the last safe spot. Votes close when the red warning starts.</p></li>
+            <li><h3>The last safe spot</h3><p>Sections go in a different order every match. The dashed yellow frame on the page map shows which bit of the page goes last.</p></li>
+            <li><h3>Ghosts vote</h3><p>Click a section to choose what is deleted next. Two kinds are never on the ballot: the one with the last safe spot, and any that would split the page in two. Votes close when the red warning starts.</p></li>
             <li><h3>Rooms play best of 5</h3><p>First to 3 wins takes the series, or whoever has most after 5. The leader wears a crown. The host picks how good the bots are.</p></li>
             <li><h3>Your record</h3><p>Wins, streaks and your longest life are kept in this browser. Every match also earns you a title.</p></li>
             </ul>
